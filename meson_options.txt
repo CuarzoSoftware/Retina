@@ -1,0 +1,4 @@
+option('pdf',
+       type : 'feature',
+       value : 'auto',
+       description : 'Open, annotate and save PDFs (needs poppler-glib and cairo)')

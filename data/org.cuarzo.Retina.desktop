@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Retina
+GenericName=Image and PDF Viewer
+Comment=View, mark up and edit pictures and PDFs
+Exec=cz-retina %F
+Icon=accessories-image-viewer
+Categories=Graphics;Viewer;Office;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/x-bmp;image/vnd.microsoft.icon;image/x-icon;image/svg+xml;image/vnd.wap.wbmp;application/pdf;
+StartupWMClass=org.cuarzo.Retina
+Keywords=Preview;Picture;Photo;Image;PDF;Markup;Annotate;
