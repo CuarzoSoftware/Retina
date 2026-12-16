@@ -63,6 +63,9 @@ public:
     /// Asks to save changes, then closes (@p then: after it closed).
     void close(std::function<void()> then = {}) noexcept;
 
+    /// It was closed (it's destroyed soon).
+    bool closing() const noexcept { return m_closing; }
+
     /// Runs a command by its id (for tests: RETINA_COMMANDS).
     void command(const std::string &id) noexcept;
 

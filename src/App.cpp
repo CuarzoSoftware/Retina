@@ -469,7 +469,7 @@ void QuitAll() noexcept
 {
     // One after the other (each may ask about its changes); cancelled: stops
     for (const auto &window : s_windows)
-        if (window->mapped())
+        if (window->mapped() && !window->closing()) // Those closed are still mapped for a moment
         {
             window->close([]{ QuitAll(); });
             return;
@@ -480,6 +480,8 @@ void QuitAll() noexcept
 
 void Unload() noexcept
 {
+    s_windows.clear(); // Those open when it quit (several, or with the Open dialog)
+    s_chooser.reset();
     s_appCommands.reset();
 }
 
