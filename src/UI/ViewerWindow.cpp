@@ -166,12 +166,7 @@ ViewerWindow::ViewerWindow() noexcept
     viewArea.layout().setFlex(1.f);
 
     // The toolbars' shadow, over the document's top
-    toolbarShadowArea.setPassive();
-    toolbarShadowArea.layout().setPositionType(YGPositionTypeAbsolute);
-    toolbarShadowArea.layout().setPosition(YGEdgeTop, 0.f);
-    toolbarShadowArea.layout().setPosition(YGEdgeLeft, 0.f);
-    toolbarShadowArea.layout().setWidthPercent(100.f);
-    toolbarShadowArea.layout().setHeight(0.f);
+    toolbarShadow.setHeaderSize(0.f);
     toolbarShadow.setStrength(0.6f); // Subtle, like cz-desk's
     toolbarShadow.enableDiminishOpacityOnInactive(true);
 
@@ -1742,7 +1737,7 @@ void ViewerWindow::setSlideshow(bool on) noexcept
 
     toolbar.setVisible(!on);
     toolbarLine.setVisible(!on);
-    toolbarShadowArea.setVisible(!on);
+    toolbarShadow.setVisible(!on);
     markupBar.setVisible(!on && m_markupShown);
     view.setPageLayout(on ? DocumentView::Layout::Single : DocumentView::Layout::Continuous);
     view.setPresentation(on);

@@ -193,7 +193,7 @@ bool DecodeData(sk_sp<SkData> data, SkBitmap &bitmap, std::string &kind, std::st
 
     bitmap.eraseColor(SK_ColorTRANSPARENT);
     SkCanvas canvas { bitmap };
-    canvas.concat(SkEncodedOriginToMatrix(origin, info.width(), info.height()));
+    canvas.concat(SkEncodedOriginToMatrix(origin, size.width(), size.height()));
     canvas.drawImage(decoded.asImage(), 0.f, 0.f);
     return true;
 }

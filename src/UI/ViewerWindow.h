@@ -222,8 +222,7 @@ private:
     DocumentView view { &viewArea };
     CZ::AKTextInput textEditor { "Text", &viewArea }; // Under a note being edited
     TextBoxEditor textBoxEditor { &viewArea };            // Over a text box being edited, in place
-    CZ::AKContainer toolbarShadowArea { YGFlexDirectionColumn, false, &viewArea }; // Its top edge, over the document (added last)
-    CZ::AKEdgeShadow toolbarShadow { CZ::CZEdgeBottom, &toolbarShadowArea }; // Under the toolbars (like cz-desk's windows)
+    CZ::AKEdgeShadow toolbarShadow { CZ::CZEdgeBottom, &viewArea }; // Under the toolbars (like cz-desk's windows)
     CZ::AKEdgeShadow sidebarShadow { CZ::CZEdgeLeft, &main }; // Over the sidebar's trailing edge (like cz-desk's windows)
     std::optional<size_t> m_editing;
     bool m_editingInPlace { false }; // A text box (textBoxEditor), not a note (textEditor)

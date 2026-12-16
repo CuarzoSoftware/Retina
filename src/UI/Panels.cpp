@@ -166,6 +166,7 @@ AdjustColorWindow::AdjustColorWindow() noexcept : Panel("Adjust Color", 340.f, t
         row.slider->layout().setFlex(1.f);
         row.slider->setTickCount(3);
         row.slider->setFillColor(CZAdaptiveColor(0)); // Only the knob (0 isn't at an end)
+        row.slider->setDefaultValue((0.f - p.min) / (p.max - p.min)); // Double click: no change
         row.high = std::make_unique<AdjustIcon>(p.high, row.box.get());
 
         float Adjustments::*field { p.field };
@@ -207,9 +208,7 @@ AdjustColorWindow::AdjustColorWindow() noexcept : Panel("Adjust Color", 340.f, t
     // Light gray, not the accent color: neither is a default button
     for (AKButton *button : { &m_auto, &m_reset })
     {
-        button->setBackgroundColor(CZAdaptiveColor(0xFFEDEDED, 0x33FFFFFF));
-        button->setContentColor(AKTheme::ControlText);
-        button->setAutoContentColor(false);
+        button->setStyle(AKButton::Style::Secondary);
     }
     m_reset.onClick.subscribe(this, [this](const auto &){
         if (document() && !document()->state().adjust.identity())
