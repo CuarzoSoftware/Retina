@@ -3,7 +3,6 @@
 #include <UI/Panels.h>
 #include <UI/Widgets.h>
 #include <App.h>
-#include <CZ/Core/CZCore.h>
 #include <CZ/Core/CZKeymap.h>
 #include <CZ/Core/Events/CZLayoutEvent.h>
 #include <Core/Codec.h>
@@ -685,8 +684,7 @@ void ViewerWindow::keyboardKeyEvent(const CZKeyboardKeyEvent &e)
         return;
 
     const uint32_t code { e.code };
-    auto keymap { CZCore::Get()->keymap() };
-    const bool ctrl { keymap && keymap->ctrl() }, shift { keymap && keymap->shift() };
+    const bool ctrl { CZKeymap::CtrlHeld() }, shift { CZKeymap::ShiftHeld() };
 
     if (ctrl || !document())
         return;
@@ -1607,8 +1605,7 @@ void ViewerWindow::selectRow(size_t index) noexcept
     const Row row { m_rows[index] };
 
     // Several marks: of this document, in the list
-    auto keymap { CZCore::Get()->keymap() };
-    const bool ctrl { keymap && keymap->ctrl() }, shift { keymap && keymap->shift() };
+    const bool ctrl { CZKeymap::CtrlHeld() }, shift { CZKeymap::ShiftHeld() };
 
     if (row.annotation && row.doc == m_current && (ctrl || shift) && view.selectedAnnotation())
     {

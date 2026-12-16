@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace CZ { class MToplevel; }
+namespace CZ { class MToplevel; struct MAppRequest; }
 
 namespace RT
 {
@@ -19,8 +19,13 @@ class Document;
 /// The app: its windows, recent files and what opens them.
 namespace App
 {
-    /// Opens @p files in a new window (several: in the same one, like Preview).
-    void Open(const std::vector<std::filesystem::path> &files) noexcept;
+    /// What it's launched for, by this process or another: opens its files, or just comes forward
+    /// (asks for files if there's no window).
+    void Handle(const CZ::MAppRequest &request) noexcept;
+
+    /// Opens @p files in a new window (several: in the same one, like Preview),
+    /// activated with @p activationToken.
+    void Open(const std::vector<std::filesystem::path> &files, const std::string &activationToken = {}) noexcept;
 
     /// Shows a window with @p doc.
     void OpenDocument(std::unique_ptr<Document> doc) noexcept;

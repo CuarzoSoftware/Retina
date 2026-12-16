@@ -1,6 +1,5 @@
 #include <CZ/Core/Events/CZKeyboardKeyEvent.h>
 #include <CZ/Core/CZKeymap.h>
-#include <CZ/Core/CZCore.h>
 #include <UI/Widgets.h>
 #include <CZ/AK/AKTheme.h>
 #include <CZ/Core/Events/CZPointerButtonEvent.h>
@@ -177,10 +176,7 @@ void TextBoxEditor::keyboardKeyEvent(const CZKeyboardKeyEvent &e)
     // Enter: done. Shift+Enter: a line break
     if (e.isPressed && (e.code == KEY_ENTER || e.code == KEY_KPENTER))
     {
-        const auto keymap { CZCore::Get()->keymap() };
-        const bool shift { keymap && (keymap->pressedKeys().contains(KEY_LEFTSHIFT) || keymap->pressedKeys().contains(KEY_RIGHTSHIFT)) };
-
-        if (shift)
+        if (CZKeymap::ShiftHeld())
             insert("\n");
         else
             onSubmit.notify();

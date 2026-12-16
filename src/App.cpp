@@ -5,9 +5,11 @@
 #include <CZ/AK/AKApp.h>
 #include <CZ/AK/AKClipboard.h>
 #include <CZ/Marco/MApp.h>
+#include <CZ/Marco/MAppRequest.h>
 #include <CZ/Marco/MFileChooser.h>
 #include <CZ/Core/Utils/CZProcess.h>
 #include <CZ/Core/CZTimer.h>
+#include <CZ/Core/CZWeak.h>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -21,6 +23,7 @@ namespace RT::App
 
 static constexpr size_t MaxRecents { 10 };
 static std::vector<std::unique_ptr<ViewerWindow>> s_windows;
+static CZWeak<ViewerWindow> s_lastActive;
 static std::vector<fs::path> s_recents;
 static bool s_recentsLoaded { false };
 static std::unique_ptr<MFileChooser> s_chooser;
@@ -61,13 +64,19 @@ static void ShowAppMenuBar() noexcept
 }
 
 /// @p restore: a file whose window's size and state it gets (from the first configure), if known.
-static ViewerWindow *NewWindow(const fs::path &restore = {}) noexcept
+static ViewerWindow *NewWindow(const fs::path &restore = {}, const std::string &activationToken = {}) noexcept
 {
     auto &window { s_windows.emplace_back(std::make_unique<ViewerWindow>()) };
     ViewerWindow *w { window.get() };
-    w->onMappedChanged.subscribe(w, [w]{
+    w->onMappedChanged.subscribe(w, [w, activationToken]{
         if (!w->mapped())
             WindowClosed(w);
+        else if (!activationToken.empty())
+            w->activate(activationToken);
+    });
+    w->onStatesChanged.subscribe(w, [w](const auto &){
+        if (w->activated())
+            s_lastActive.reset(w);
     });
 
     if (const auto state { LastWindow(restore) })
@@ -77,12 +86,26 @@ static ViewerWindow *NewWindow(const fs::path &restore = {}) noexcept
     return w;
 }
 
-void Open(const std::vector<fs::path> &files) noexcept
+void Open(const std::vector<fs::path> &files, const std::string &activationToken) noexcept
 {
     if (files.empty())
         return;
 
-    NewWindow(files.front())->openFiles(files);
+    NewWindow(files.front(), activationToken)->openFiles(files);
+}
+
+void Handle(const MAppRequest &request) noexcept
+{
+    if (!request.files.empty())
+        return Open({ request.files.begin(), request.files.end() }, request.activationToken);
+
+    // Like clicking it in the dock: the window used last
+    const auto windows { Windows() };
+
+    if (windows.empty())
+        ShowOpenDialog(nullptr);
+    else
+        (s_lastActive && s_lastActive->mapped() ? s_lastActive.get() : windows.back())->activate(request.activationToken);
 }
 
 void OpenDocument(std::unique_ptr<Document> doc) noexcept

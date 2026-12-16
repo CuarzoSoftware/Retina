@@ -34,7 +34,8 @@ needs `poppler-glib` and `cairo` (option `pdf`: `auto` by default).
 $ cz-retina picture.png document.pdf
 ```
 
-Without files it asks for them (the FileChooser portal).
+Without files it asks for them (the FileChooser portal). If Retina is already running, that instance
+opens them in a new window, or just comes forward.
 
 For tests, `RETINA_COMMANDS="zoom-in,markup"` runs commands (by id, see `ViewerWindow::addCommands()`)
 on the first window, a second apart.
