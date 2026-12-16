@@ -32,10 +32,9 @@ ThumbCell::ThumbCell() noexcept : AKContainer(YGFlexDirectionColumn)
     image.layout().setHeight(ImageHeight);
     image.layout().setFlexShrink(0.f);
 
-    const SkRegion empty;
-    image.setInputRegion(&empty);
-    labelBack.setInputRegion(&empty);
-    label.setInputRegion(&empty);
+    image.setPassive();
+    labelBack.setPassive();
+    label.setPassive();
     labelBack.layout().setPadding(YGEdgeHorizontal, 6.f);
     labelBack.layout().setPadding(YGEdgeVertical, 1.f);
     labelBack.layout().setFlexDirection(YGFlexDirectionRow); // The label shrinks in it ("Long na…")
@@ -54,8 +53,7 @@ void ThumbCell::set(Document *doc, size_t page, bool selected, const std::string
     label.setText(text);
 
     // Selected: its label on blue, like Preview's
-    const CZColorScheme scheme { colorScheme() };
-    labelBack.setBackgroundColor(selected ? AKTheme::ControlAccent.resolve(scheme) : SK_ColorTRANSPARENT);
+    labelBack.setBackgroundColor(selected ? AKTheme::ControlAccent : CZAdaptiveColor(SK_ColorTRANSPARENT));
     label.setTextColor(selected ? AKTheme::White : AKTheme::SecondaryLabel);
 }
 
@@ -127,10 +125,9 @@ TextRow::TextRow() noexcept : AKRoundSolidColor(0, CZBorderRadius::Make(5))
     layout().setPadding(YGEdgeHorizontal, 8.f);
     layout().setGap(YGGutterColumn, 6.f);
 
-    const SkRegion empty;
-    text.setInputRegion(&empty);
-    detail.setInputRegion(&empty);
-    icon.setInputRegion(&empty);
+    text.setPassive();
+    detail.setPassive();
+    icon.setPassive();
     icon.layout().setFlexShrink(0.f);
     text.setFontSize(13.f);
     text.setTruncates(true);
@@ -149,11 +146,11 @@ void TextRow::set(const std::string &t, const std::string &d, int level, bool se
     if (!iconName.empty())
     {
         icon.setIconFromName(iconName);
-        icon.setColor(selected ? SK_ColorWHITE : AKTheme::SecondaryLabel.resolve(colorScheme()));
+        icon.setColor(selected ? AKTheme::White : AKTheme::SecondaryLabel);
     }
 
     text.layout().setMargin(YGEdgeLeft, 14.f * float(std::max(0, level)));
-    setBackgroundColor(selected ? AKTheme::ControlAccent.resolve(colorScheme()) : SK_ColorTRANSPARENT);
+    setBackgroundColor(selected ? AKTheme::ControlAccent : CZAdaptiveColor(SK_ColorTRANSPARENT));
     text.setTextColor(selected ? AKTheme::White : AKTheme::Label);
     detail.setTextColor(selected ? AKTheme::White : AKTheme::SecondaryLabel);
 }
@@ -386,8 +383,7 @@ void LevelsView::pointerMoveEvent(const CZPointerMoveEvent &e)
 
 AdjustIcon::AdjustIcon(Kind kind, AKNode *parent) noexcept : AKCanvas(parent), m_kind(kind)
 {
-    const SkRegion noInput;
-    setInputRegion(&noInput);
+    setPassive();
     layout().setWidth(18.f);
     layout().setHeight(18.f);
     layout().setFlexShrink(0.f);

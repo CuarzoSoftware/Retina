@@ -46,10 +46,8 @@ protected:
     void keyboardKeyEvent(const CZ::CZKeyboardKeyEvent &e) override;
 
 private:
-    void applyHud() noexcept;
     Document *m_doc {};
     CZ::CZListener *m_listener {};
-    bool m_hud;
 };
 
 /**

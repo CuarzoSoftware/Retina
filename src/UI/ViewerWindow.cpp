@@ -226,8 +226,7 @@ ViewerWindow::ViewerWindow() noexcept
     viewArea.layout().setFlex(1.f);
 
     // The toolbars' shadow, over the document's top
-    const SkRegion noInput;
-    toolbarShadowArea.setInputRegion(&noInput);
+    toolbarShadowArea.setPassive();
     toolbarShadowArea.layout().setPositionType(YGPositionTypeAbsolute);
     toolbarShadowArea.layout().setPosition(YGEdgeTop, 0.f);
     toolbarShadowArea.layout().setPosition(YGEdgeLeft, 0.f);
@@ -432,6 +431,8 @@ void ViewerWindow::buildSidebar() noexcept
     sidebar.setWidthRange(150.f, 360.f);
     sidebar.content.layout().setFlex(1.f);
 
+    thumbs.setKeyboardScrolling(false); // The arrow keys move the document
+    rows.setKeyboardScrolling(false);
     thumbs.layout().setFlex(1.f);
     thumbs.setRowHeight(ThumbCell::Height);
     thumbs.makeCell = []{ return std::make_unique<ThumbCell>(); };
@@ -507,8 +508,7 @@ void ViewerWindow::buildToolbar() noexcept
     // Where the sidebar's are (its header's padding): they don't move when it's shown or hidden
     windowButtonsBox.layout().setMargin(YGEdgeLeft, MSidebar::HeaderPadding - 12.f);
 
-    const SkRegion empty;
-    titleBox.setInputRegion(&empty);
+    titleBox.setPassive();
     titleBox.layout().setMargin(YGEdgeLeft, 8.f);
     titleBox.layout().setFlexShrink(1.f);
     title.setFontSize(13.f);
@@ -520,7 +520,7 @@ void ViewerWindow::buildToolbar() noexcept
     subtitle.setTextColor(AKTheme::SecondaryLabel);
     subtitle.setTruncates(true);
     subtitle.layout().setMaxWidthPercent(100.f);
-    toolbarSpacer.setInputRegion(&empty);
+    toolbarSpacer.setPassive();
     toolbarSpacer.layout().setFlex(1.f);
 
     sidebarButton.setMenuIndicator(true);

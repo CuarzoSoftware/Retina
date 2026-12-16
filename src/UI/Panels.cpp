@@ -18,7 +18,7 @@ namespace RT
 
 /* Panel */
 
-Panel::Panel(const std::string &title, float width, bool hud) noexcept : m_hud(hud)
+Panel::Panel(const std::string &title, float width, bool hud) noexcept
 {
     setTitle(title);
     layout().setWidth(width);
@@ -27,7 +27,6 @@ Panel::Panel(const std::string &title, float width, bool hud) noexcept : m_hud(h
     setAllowedCapabilities(0); // Not maximized, minimized or fullscreen: a panel
 
     // Transparent: the background view shows the blur (or the window color without it)
-    const SkRegion noInput;
     setColor(CZ::CZAdaptiveColor(0));
     // Popover's blur, but a more opaque tint: through Popover's own a dark picture behind the panel
     // turns it gray in the light scheme (and a light one washes out the dark scheme's). A HUD's is
@@ -37,8 +36,9 @@ Panel::Panel(const std::string &title, float width, bool hud) noexcept : m_hud(h
     setBlurMaterial(material);
 
     if (hud)
-        CZ::MApp::Get()->onColorSchemeChanged.subscribe(this, [this](CZ::CZColorScheme){ applyHud(); });
-    background.setInputRegion(&noInput);
+        rootNode()->pinColorScheme(CZ::CZColorScheme::Dark);
+
+    background.setPassive();
     background.setDisabledColor(CZ::AKTheme::WindowBackground);
     background.layout().setPositionType(YGPositionTypeAbsolute);
     background.layout().setPosition(YGEdgeLeft, 0.f);
@@ -51,8 +51,7 @@ Panel::Panel(const std::string &title, float width, bool hud) noexcept : m_hud(h
     header.layout().setAlignItems(YGAlignCenter);
     header.layout().setPadding(YGEdgeHorizontal, 12.f);
     header.layout().setGap(YGGutterColumn, 12.f);
-    const SkRegion empty;
-    titleText.setInputRegion(&empty);
+    titleText.setPassive();
     titleText.setText(title);
     titleText.setFontSize(13.f);
     titleText.setFontStyle(SkFontStyle(SkFontStyle::kBold_Weight, SkFontStyle::kNormal_Width, SkFontStyle::kUpright_Slant));
@@ -66,23 +65,6 @@ Panel::Panel(const std::string &title, float width, bool hud) noexcept : m_hud(h
     content.layout().setGap(YGGutterRow, 8.f);
 }
 
-// The node and everything in it in the scheme (as when the app's changes), now
-static void SetScheme(AKNode *node, CZColorScheme scheme) noexcept
-{
-    node->setColorScheme(scheme);
-    CZCore::Get()->postEvent(std::make_shared<CZColorSchemeEvent>(scheme), *node);
-
-    for (AKNode *child : node->children(true))
-        SetScheme(child, scheme);
-}
-
-void Panel::applyHud() noexcept
-{
-    // After the app's own events (posted before this): dark wins. Nodes added later adopt it.
-    if (m_hud)
-        SetScheme(rootNode(), CZColorScheme::Dark);
-}
-
 Panel::~Panel() noexcept
 {
     delete m_listener;
@@ -90,7 +72,6 @@ Panel::~Panel() noexcept
 
 void Panel::setDocument(Document *doc) noexcept
 {
-    applyHud(); // Its nodes are all made by now
     if (m_doc == doc)
         return;
 
