@@ -6,12 +6,6 @@
 #include <CZ/AK/AKClipboard.h>
 #include <CZ/Marco/MApp.h>
 #include <CZ/Marco/MFileChooser.h>
-#include <CZ/Marco/Roles/MAboutWindow.h>
-#include <CZ/Heaven/Client/HNClient.h>
-#include <CZ/Heaven/Client/HNTopbar.h>
-#include <CZ/Heaven/Client/HNMenu.h>
-#include <CZ/Heaven/Client/HNAction.h>
-#include <CZ/Heaven/Client/HNDivider.h>
 #include <CZ/Core/Utils/CZProcess.h>
 #include <CZ/Core/CZTimer.h>
 #include <algorithm>
@@ -30,88 +24,40 @@ static std::vector<std::unique_ptr<ViewerWindow>> s_windows;
 static std::vector<fs::path> s_recents;
 static bool s_recentsLoaded { false };
 static std::unique_ptr<MFileChooser> s_chooser;
-static std::unique_ptr<MAboutWindow> s_about;
+
+std::vector<MCommands::Item> RecentItems() noexcept
+{
+    std::vector<MCommands::Item> items;
+
+    for (const fs::path &path : Recents())
+        items.push_back({ .title = path.filename().string(), .run = [path]{ Open({ path }); } });
+
+    if (!items.empty())
+        items.emplace_back(); // A divider
+
+    items.push_back({ .title = "Clear Menu", .run = []{ ClearRecents(); }, .enabled = !items.empty() });
+    return items;
+}
 
 // The menu bar while there's no window (e.g. started without files: only the Open dialog shows),
 // like Preview's with only its Open panel
-static struct
-{
-    std::shared_ptr<HNClientAPI::HNTopbar> topbar;
-    std::shared_ptr<HNClientAPI::HNMenu> recent;
-    std::vector<std::shared_ptr<HNClientAPI::HNObject>> objects, recentItems;
-} s_appMenus;
-
-static void FillAppRecentMenu() noexcept
-{
-    using namespace HNClientAPI;
-
-    if (!s_appMenus.recent)
-        return;
-
-    s_appMenus.recentItems.clear();
-
-    for (const fs::path &path : Recents())
-        if (auto item { HNAction::Make(path.filename().string(), "", "", true, s_appMenus.recent.get()) })
-        {
-            item->onClicked.subscribe(item.get(), [path](HNObject*){ Open({ path }); });
-            s_appMenus.recentItems.emplace_back(item);
-        }
-}
+static std::unique_ptr<MCommands> s_appCommands;
 
 static void ShowAppMenuBar() noexcept
 {
-    using namespace HNClientAPI;
-    auto heaven { Heaven() };
-
-    if (!heaven)
-        return;
-
-    if (!s_appMenus.topbar && (s_appMenus.topbar = HNTopbar::Make()))
+    if (!s_appCommands)
     {
-        auto &objects { s_appMenus.objects };
-        const auto action { [&objects](const std::string &title, const std::string &shortcut, HNMenu *menu, std::function<void()> run) {
-            if (auto item { HNAction::Make(title, "", shortcut, true, menu) })
-            {
-                item->onClicked.subscribe(item.get(), [run](HNObject*){ run(); });
-                objects.emplace_back(item);
-            }
-        } };
-
-        if (auto file { HNMenu::Make("File", "", true, s_appMenus.topbar.get()) })
-        {
-            objects.emplace_back(file);
-            action("New from Clipboard", "⌃N", file.get(), []{ NewFromClipboard(); });
-            action("Open…", "⌃O", file.get(), []{ ShowOpenDialog(nullptr); });
-
-            if ((s_appMenus.recent = HNMenu::Make("Open Recent", "", true, file.get())))
-            {
-                s_appMenus.recent->onAboutToShow.subscribe(s_appMenus.recent.get(), [](HNMenu*){
-                    FillAppRecentMenu();
-
-                    if (auto heaven { Heaven() })
-                        heaven->commit();
-                });
-                FillAppRecentMenu();
-            }
-        }
-
-        if (auto help { HNMenu::Make("Help", "", true, s_appMenus.topbar.get()) })
-        {
-            objects.emplace_back(help);
-            action("Retina Help", "", help.get(), []{ CZProcess::SpawnDetached({ "xdg-open", "https://github.com/CuarzoSoftware/Retina#readme" }); });
-        }
-
-        heaven->onQuit.subscribe(MApp::Get().get(), []{
-            if (s_windows.empty())
-                MApp::Get()->exit();
-        });
+        s_appCommands = std::make_unique<MCommands>();
+        s_appCommands->add("new-from-clipboard", "New from Clipboard", "⌃N", []{ NewFromClipboard(); });
+        s_appCommands->add("open", "Open…", "⌃O", []{ ShowOpenDialog(nullptr); });
+        s_appCommands->add("help", "Retina Help", "", []{ CZProcess::SpawnDetached({ "xdg-open", "https://github.com/CuarzoSoftware/Retina#readme" }); });
+        s_appCommands->addList("recent", []{ return RecentItems(); });
+        s_appCommands->setMenuBar({
+            { "File", { "new-from-clipboard", "open", ">Open Recent", "@recent", "<" } },
+            { "Help", { "help" } } });
     }
 
-    if (s_appMenus.topbar)
-    {
-        heaven->setActiveTopbar(s_appMenus.topbar.get());
-        heaven->commit();
-    }
+    s_appCommands->activate();
 }
 
 /// @p restore: a file whose window's size and state it gets (from the first configure), if known.
@@ -496,12 +442,6 @@ std::vector<ViewerWindow*> Windows() noexcept
     return windows;
 }
 
-void WindowsChanged() noexcept
-{
-    for (const auto &window : s_windows)
-        window->fillWindowMenu();
-}
-
 void QuitAll() noexcept
 {
     // One after the other (each may ask about its changes); cancelled: stops
@@ -515,11 +455,15 @@ void QuitAll() noexcept
     MApp::Get()->exit();
 }
 
-void About(const std::string &activationToken) noexcept
+void Unload() noexcept
 {
-    if (!s_about)
-    {
-        s_about = std::make_unique<MAboutWindow>(MAboutWindow::Info {
+    s_appCommands.reset();
+}
+
+void InitMenuBar() noexcept
+{
+    auto app { MApp::Get() };
+    app->setAbout(MAboutWindow::Info {
             .name = "Retina",
             .version = APP_VERSION,
             .description = "View, mark up and edit your pictures and PDF documents.",
@@ -532,48 +476,8 @@ void About(const std::string &activationToken) noexcept
                 { "Part of", "Cuarzo Desktop", "https://github.com/CuarzoSoftware/Cuarzo" } },
             .copyright = "Copyright © 2026 Eduardo Hopperdietzel",
             .icon = "accessories-image-viewer" });
-    }
-
-    s_about->open(activationToken);
-}
-
-void Unload() noexcept
-{
-    s_about.reset();
-}
-
-std::shared_ptr<HNClientAPI::HNClient> Heaven() noexcept
-{
-    static std::shared_ptr<HNClientAPI::HNClient> client;
-    static bool tried { false };
-
-    if (!tried)
-    {
-        tried = true;
-        client = HNClientAPI::HNClient::GetOrMake();
-
-        if (client)
-        {
-            client->setName("Retina");
-
-            // How the bar knows which windows are Retina's (without it, it shows none of its menus)
-            auto app { MApp::Get() };
-            client->setPrivateHandle(app->privateHandle());
-            app->onPrivateHandleChanged.subscribe(app.get(), []{
-                if (auto heaven { Heaven() })
-                {
-                    heaven->setPrivateHandle(MApp::Get()->privateHandle());
-                    heaven->commit();
-                }
-            });
-
-            // The bar's own "About" item, in the menu with the app's name
-            client->onAbout.subscribe(app.get(), []{ About(Heaven()->activationToken()); });
-            client->commit();
-        }
-    }
-
-    return client;
+    app->setQuitHandler([]{ s_windows.empty() ? MApp::Get()->exit() : QuitAll(); });
+    app->heaven();
 }
 
 }

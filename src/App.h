@@ -1,6 +1,7 @@
 #ifndef RT_APP_H
 #define RT_APP_H
 
+#include <CZ/Marco/MCommands.h>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -8,7 +9,6 @@
 #include <vector>
 
 namespace CZ { class MToplevel; }
-namespace CZ::HNClientAPI { class HNClient; }
 
 namespace RT
 {
@@ -57,20 +57,17 @@ namespace App
     /// The windows shown, oldest first (Window menu).
     std::vector<ViewerWindow*> Windows() noexcept;
 
-    /// A window was shown, hidden or renamed: the Window menus list them again.
-    void WindowsChanged() noexcept;
-
     /// Every window, to quit (each asks about unsaved changes).
     void QuitAll() noexcept;
-
-    /// Shows the "About Retina" window (the bar's "About" item).
-    void About(const std::string &activationToken) noexcept;
 
     /// Destroys what's left before the app is.
     void Unload() noexcept;
 
-    /// The menu bar's connection (Heaven), shared by every window (nullptr: no menu bar).
-    std::shared_ptr<CZ::HNClientAPI::HNClient> Heaven() noexcept;
+    /// The bar's app menu: its name, About (see MApp::setAbout()) and Quit.
+    void InitMenuBar() noexcept;
+
+    /// The recent files and "Clear Menu", for the menus.
+    std::vector<CZ::MCommands::Item> RecentItems() noexcept;
 }
 
 }

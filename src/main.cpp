@@ -26,7 +26,7 @@ int main(int argc, char **argv)
         return 1;
 
     app->setAppId("org.cuarzo.Retina");
-    RT::App::Heaven(); // The menu bar's name
+    RT::App::InitMenuBar();
 
     std::vector<std::filesystem::path> files;
 

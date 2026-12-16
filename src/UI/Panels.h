@@ -3,7 +3,7 @@
 
 #include <CZ/Marco/Nodes/MVibrancyView.h>
 #include <Core/Document.h>
-#include <CZ/Marco/Roles/MToplevel.h>
+#include <CZ/Marco/Roles/MPanelWindow.h>
 #include <CZ/AK/Nodes/AKButton.h>
 #include <CZ/AK/Nodes/AKContainer.h>
 #include <CZ/AK/Nodes/AKInfoRow.h>
@@ -23,7 +23,7 @@ namespace RT
 {
 
 /// A small window beside a viewer window (Adjust Color, Inspector): follows its document.
-class Panel : public CZ::MToplevel
+class Panel : public CZ::MPanelWindow
 {
 public:
     /// @p hud: dark whatever the system's color scheme (Preview's HUD panels, e.g. Adjust Color).
@@ -34,16 +34,11 @@ public:
     void setDocument(Document *doc) noexcept;
     Document *document() const noexcept { return m_doc; }
 
-    CZ::MVibrancyView background { this }; // What's behind it, blurred (like cz-desk's Get Info windows)
-    CZ::AKContainer header { YGFlexDirectionRow, false, this }; // Window buttons and title (moves the window)
-    CZ::AKWindowButtonGroup windowButtons { &header };
-    CZ::AKText titleText { "", &header };
     CZ::AKContainer content { YGFlexDirectionColumn, false, this };
 
 protected:
     /// The document or its state changed.
     virtual void refresh() noexcept = 0;
-    void keyboardKeyEvent(const CZ::CZKeyboardKeyEvent &e) override;
 
 private:
     Document *m_doc {};

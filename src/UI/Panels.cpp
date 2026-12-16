@@ -18,16 +18,12 @@ namespace RT
 
 /* Panel */
 
-Panel::Panel(const std::string &title, float width, bool hud) noexcept
+Panel::Panel(const std::string &title, float width, bool hud) noexcept : MPanelWindow(title)
 {
-    setTitle(title);
     layout().setWidth(width);
-    layout().setFlexDirection(YGFlexDirectionColumn);
-    setKeyboardFocusable(true);
     setAllowedCapabilities(0); // Not maximized, minimized or fullscreen: a panel
+    setClosesOnEscape(true);
 
-    // Transparent: the background view shows the blur (or the window color without it)
-    setColor(CZ::CZAdaptiveColor(0));
     // Popover's blur, but a more opaque tint: through Popover's own a dark picture behind the panel
     // turns it gray in the light scheme (and a light one washes out the dark scheme's). A HUD's is
     // always dark, the blur still showing through.
@@ -38,27 +34,11 @@ Panel::Panel(const std::string &title, float width, bool hud) noexcept
     if (hud)
         rootNode()->pinColorScheme(CZ::CZColorScheme::Dark);
 
-    background.setPassive();
-    background.setDisabledColor(CZ::AKTheme::WindowBackground);
-    background.layout().setPositionType(YGPositionTypeAbsolute);
-    background.layout().setPosition(YGEdgeLeft, 0.f);
-    background.layout().setPosition(YGEdgeTop, 0.f);
-    background.layout().setWidthPercent(100.f);
-    background.layout().setHeightPercent(100.f);
-
-    header.userCaps.add(UCWindowMove);
-    header.layout().setHeight(36.f);
-    header.layout().setAlignItems(YGAlignCenter);
-    header.layout().setPadding(YGEdgeHorizontal, 12.f);
-    header.layout().setGap(YGGutterColumn, 12.f);
-    titleText.setPassive();
-    titleText.setText(title);
-    titleText.setFontSize(13.f);
-    titleText.setFontStyle(SkFontStyle(SkFontStyle::kBold_Weight, SkFontStyle::kNormal_Width, SkFontStyle::kUpright_Slant));
+    setTitleCentered(false);
     titleText.setTextColor(CZ::AKTheme::Label);
-    titleText.setTruncates(true); // A long document name ends with "…"
-    titleText.layout().setFlexShrink(1.f);
-    titleText.layout().setMinWidth(0.f);
+    titleBar.layout().setHeight(36.f);
+    titleBar.layout().setPadding(YGEdgeHorizontal, 12.f);
+    titleBar.layout().setGap(YGGutterColumn, 12.f);
     content.layout().setPadding(YGEdgeHorizontal, 16.f);
     content.layout().setPadding(YGEdgeBottom, 16.f);
     content.layout().setPadding(YGEdgeTop, 4.f);
@@ -83,14 +63,6 @@ void Panel::setDocument(Document *doc) noexcept
         m_listener = m_doc->onChanged.subscribe(this, [this]{ refresh(); });
 
     refresh();
-}
-
-void Panel::keyboardKeyEvent(const CZKeyboardKeyEvent &e)
-{
-    MToplevel::keyboardKeyEvent(e);
-
-    if (e.isPressed && e.code == KEY_ESC)
-        setMapped(false);
 }
 
 /* Adjust Color */

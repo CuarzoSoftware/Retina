@@ -3,6 +3,8 @@
 #include <UI/Panels.h>
 #include <UI/Widgets.h>
 #include <App.h>
+#include <CZ/Core/CZCore.h>
+#include <CZ/Core/CZKeymap.h>
 #include <CZ/Core/Events/CZLayoutEvent.h>
 #include <Core/Codec.h>
 #include <CZ/AK/AKApp.h>
@@ -16,13 +18,7 @@
 #include <CZ/Marco/Nodes/MPopUpButton.h>
 #include <CZ/Marco/Roles/MDND.h>
 #include <CZ/Marco/MDNDOffer.h>
-#include <CZ/Heaven/Client/HNClient.h>
-#include <CZ/Heaven/Client/HNTopbar.h>
-#include <CZ/Heaven/Client/HNMenu.h>
-#include <CZ/Heaven/Client/HNAction.h>
 #include <CZ/Core/Utils/CZProcess.h>
-#include <CZ/Heaven/Client/HNToggle.h>
-#include <CZ/Heaven/Client/HNDivider.h>
 #include <CZ/Core/Events/CZCloseEvent.h>
 #include <CZ/Core/Events/CZKeyboardKeyEvent.h>
 #include <CZ/Core/Events/CZPointerButtonEvent.h>
@@ -37,7 +33,6 @@
 #include <format>
 
 using namespace CZ;
-using namespace CZ::HNClientAPI;
 namespace fs = std::filesystem;
 
 namespace RT
@@ -49,59 +44,12 @@ namespace RT
 static const CZInputEvent &LatestInput() noexcept
 {
     auto app { AKApp::Get() };
-    const CZInputEvent &button { app->pointer().history().button };
-    const CZInputEvent &key { app->keyboard().history().key };
-    return key.serial > button.serial ? key : button;
+    return app->latestInput();
 }
 
 static AKClipboard *Clipboard() noexcept
 {
     return AKApp::Get() ? AKApp::Get()->clipboard() : nullptr;
-}
-
-// What a shortcut's last part is ("S", "+", "PgDn"...)
-static uint32_t KeyOf(const std::string &key, bool &shift) noexcept
-{
-    static const char *letters { "ABCDEFGHIJKLMNOPQRSTUVWXYZ" };
-    static const uint32_t letterCodes[] { KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_J, KEY_K, KEY_L, KEY_M,
-                                          KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R, KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z };
-
-    if (key.size() == 1)
-    {
-        const char c { key[0] };
-
-        if (c >= 'A' && c <= 'Z')
-            return letterCodes[std::string_view(letters).find(c)];
-
-        if (c == '0')
-            return KEY_0;
-
-        if (c >= '1' && c <= '9')
-            return KEY_1 + uint32_t(c - '1');
-
-        if (c == '+' || c == '=')
-            return KEY_EQUAL;
-
-        if (c == '-')
-            return KEY_MINUS;
-
-        if (c == '*')
-        {
-            shift = true;
-            return KEY_8;
-        }
-    }
-
-    static const std::pair<const char*, uint32_t> named[] {
-        { "−", KEY_MINUS }, { "⌫", KEY_BACKSPACE }, { "↑", KEY_UP }, { "↓", KEY_DOWN }, { "←", KEY_LEFT }, { "→", KEY_RIGHT },
-        { "PgUp", KEY_PAGEUP }, { "PgDn", KEY_PAGEDOWN }, { "Home", KEY_HOME }, { "End", KEY_END }, { "F11", KEY_F11 },
-        { "Esc", KEY_ESC }, { "Space", KEY_SPACE } };
-
-    for (const auto &[name, code] : named)
-        if (key == name)
-            return code;
-
-    return 0;
 }
 
 static std::string ReadAll(int fd, int timeoutMs) noexcept
@@ -203,14 +151,6 @@ ViewerWindow::ViewerWindow() noexcept
     setKeyboardFocusable(true);
 
     m_updateTimer.setCallback([this](CZTimer*){ update(); });
-    m_laterTimer.setCallback([this](CZTimer*){
-        auto fns { std::move(m_later) };
-        m_later.clear();
-
-        for (auto &fn : fns)
-            fn();
-    });
-
     buildSidebar();
     buildToolbar();
     buildMarkupBar();
@@ -275,20 +215,7 @@ ViewerWindow::ViewerWindow() noexcept
     textBoxEditor.onSubmit.subscribe(this, [this]{ later([this]{ finishTextEdit(true); }); });
     textBoxEditor.onCancel.subscribe(this, [this]{ later([this]{ finishTextEdit(false); }); });
 
-    // The menu bar's: shown while it's the active window
     onStatesChanged.subscribe(this, [this](const auto &){
-        if (states().has(CZWinActivated) && m_topbar)
-            if (auto heaven { App::Heaven() })
-            {
-                updateMenuBar();
-                heaven->setActiveTopbar(m_topbar.get());
-                heaven->commit();
-            }
-
-        // The keys held aren't seen released elsewhere
-        if (!states().has(CZWinActivated))
-            m_ctrl = m_shift = m_alt = false;
-
         // Left fullscreen by the compositor: the slideshow ends
         if (m_slideshow && !fullscreen())
             setSlideshow(false);
@@ -358,16 +285,9 @@ ViewerWindow::ViewerWindow() noexcept
             later([this, files]{ openFiles(files); });
     });
 
-    // The keyboard is the window's whenever no text field has it
-    onMappedChanged.subscribe(this, [this]{
-        if (mapped() && !scene().keyboardFocus())
-            setKeyboardFocus(true);
-
-        App::WindowsChanged(); // Their Window menus list it (or not anymore)
-    });
+    setKeepsKeyboardFocus(true); // The keyboard is the window's whenever no text field has it
 
     addCommands();
-    buildMenuBar();
     update();
     setKeyboardFocus(true);
 }
@@ -377,7 +297,7 @@ ViewerWindow::~ViewerWindow() noexcept
     m_popoverNodes.clear();
     m_popover.reset();
     m_dialogNodes.clear();
-    m_dialog.reset();
+    showDialog(nullptr);
     m_adjustColor.reset();
     m_inspector.reset();
     view.setDocument(nullptr);
@@ -612,34 +532,6 @@ void ViewerWindow::buildMarkupBar() noexcept
 
 /* ----------------------------------------- Commands ----------------------------------------- */
 
-void ViewerWindow::add(const std::string &id, const std::string &title, const std::string &shortcut, std::function<void()> run,
-                       std::function<bool()> enabled, std::function<bool()> checked) noexcept
-{
-    Command c;
-    c.title = title;
-    c.shortcut = shortcut;
-    c.run = std::move(run);
-    c.enabled = std::move(enabled);
-    c.checked = std::move(checked);
-
-    // "⌃⇧S": modifiers, then the key
-    size_t i { 0 };
-
-    while (i < shortcut.size())
-    {
-        if (shortcut.compare(i, 3, "⌃") == 0) { c.ctrl = true; i += 3; }
-        else if (shortcut.compare(i, 3, "⇧") == 0) { c.shift = true; i += 3; }
-        else if (shortcut.compare(i, 3, "⌥") == 0) { c.alt = true; i += 3; }
-        else break;
-    }
-
-    if (i < shortcut.size())
-        c.key = KeyOf(shortcut.substr(i), c.shift);
-
-    m_commands[id] = std::move(c);
-    m_commandOrder.emplace_back(id);
-}
-
 void ViewerWindow::addCommands() noexcept
 {
     const auto doc { [this]{ return document() != nullptr; } };
@@ -648,85 +540,85 @@ void ViewerWindow::addCommands() noexcept
 
     /* File */
 
-    add("new-from-clipboard", "New from Clipboard", "⌃N", []{ App::NewFromClipboard(); });
-    add("open", "Open…", "⌃O", [this]{ App::ShowOpenDialog(this); });
-    add("close", "Close Window", "⌃W", [this]{ close(); });
-    add("save", "Save", "⌃S", [this]{ save(); }, [this]{ return document() && (document()->modified() || document()->path().empty()); });
-    add("save-as", "Save As…", "⌃⇧S", [this]{ saveAs(false); }, doc);
-    add("duplicate", "Duplicate", "", [this]{ saveAs(true); }, picture);
-    add("export", "Export…", "", [this]{ exportDialog(false); }, doc);
-    add("export-pdf", "Export as PDF…", "", [this]{ exportDialog(true); }, doc);
-    add("quit", "Quit Retina", "⌃Q", []{ App::QuitAll(); });
+    m_commands.add("new-from-clipboard", "New from Clipboard", "⌃N", []{ App::NewFromClipboard(); });
+    m_commands.add("open", "Open…", "⌃O", [this]{ App::ShowOpenDialog(this); });
+    m_commands.add("close", "Close Window", "⌃W", [this]{ close(); });
+    m_commands.add("save", "Save", "⌃S", [this]{ save(); }, [this]{ return document() && (document()->modified() || document()->path().empty()); });
+    m_commands.add("save-as", "Save As…", "⌃⇧S", [this]{ saveAs(false); }, doc);
+    m_commands.add("duplicate", "Duplicate", "", [this]{ saveAs(true); }, picture);
+    m_commands.add("export", "Export…", "", [this]{ exportDialog(false); }, doc);
+    m_commands.add("export-pdf", "Export as PDF…", "", [this]{ exportDialog(true); }, doc);
+    m_commands.add("quit", "Quit Retina", "⌃Q", []{ App::QuitAll(); });
 
     /* Edit */
 
-    add("undo", "Undo", "⌃Z", [this]{ if (document()) document()->undo(); }, [this]{ return document() && document()->canUndo(); });
-    add("redo", "Redo", "⌃⇧Z", [this]{ if (document()) document()->redo(); }, [this]{ return document() && document()->canRedo(); });
-    add("cut", "Cut", "⌃X", [this]{ cut(); }, [this]{ return document() && !document()->pdf() && (view.hasSelection() || view.selectedAnnotation()); });
-    add("copy", "Copy", "⌃C", [this]{ copy(); }, doc);
-    add("paste", "Paste", "⌃V", [this]{ paste(); });
-    add("delete", "Delete", "⌫", [this]{ deleteSelection(); }, [this, picture]{ return view.selectedAnnotation().has_value() || (picture() && view.hasSelection()); });
-    add("select-all", "Select All", "⌃A", [this]{ view.selectAll(); }, doc);
-    add("deselect", "Deselect All", "⌃⇧A", [this]{ view.clearSelection(); }, doc);
-    add("find", "Find…", "⌃F", [this]{ focusSearch(); }, pdf);
-    add("find-next", "Find Next", "⌃G", [this]{ view.nextMatch(true); }, [this]{ return view.matchCount() > 0; });
-    add("find-previous", "Find Previous", "⌃⇧G", [this]{ view.nextMatch(false); }, [this]{ return view.matchCount() > 0; });
+    m_commands.add("undo", "Undo", "⌃Z", [this]{ if (document()) document()->undo(); }, [this]{ return document() && document()->canUndo(); });
+    m_commands.add("redo", "Redo", "⌃⇧Z", [this]{ if (document()) document()->redo(); }, [this]{ return document() && document()->canRedo(); });
+    m_commands.add("cut", "Cut", "⌃X", [this]{ cut(); }, [this]{ return document() && !document()->pdf() && (view.hasSelection() || view.selectedAnnotation()); });
+    m_commands.add("copy", "Copy", "⌃C", [this]{ copy(); }, doc);
+    m_commands.add("paste", "Paste", "⌃V", [this]{ paste(); });
+    m_commands.add("delete", "Delete", "⌫", [this]{ deleteSelection(); }, [this, picture]{ return view.selectedAnnotation().has_value() || (picture() && view.hasSelection()); });
+    m_commands.add("select-all", "Select All", "⌃A", [this]{ view.selectAll(); }, doc);
+    m_commands.add("deselect", "Deselect All", "⌃⇧A", [this]{ view.clearSelection(); }, doc);
+    m_commands.add("find", "Find…", "⌃F", [this]{ focusSearch(); }, pdf);
+    m_commands.add("find-next", "Find Next", "⌃G", [this]{ view.nextMatch(true); }, [this]{ return view.matchCount() > 0; });
+    m_commands.add("find-previous", "Find Previous", "⌃⇧G", [this]{ view.nextMatch(false); }, [this]{ return view.matchCount() > 0; });
 
     /* View */
 
     using L = DocumentView::Layout;
-    add("continuous", "Continuous Scroll", "⌃1", [this]{ view.setPageLayout(L::Continuous); }, pdf, [this]{ return view.pageLayout() == L::Continuous; });
-    add("single", "Single Page", "⌃2", [this]{ view.setPageLayout(L::Single); }, pdf, [this]{ return view.pageLayout() == L::Single; });
-    add("sidebar-hide", "Hide Sidebar", "⌃⌥1", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Hidden); }, {}, [this]{ return m_sidebarMode == SidebarMode::Hidden; });
-    add("sidebar-thumbnails", "Thumbnails", "⌃⌥2", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Thumbnails); }, {}, [this]{ return m_sidebarMode == SidebarMode::Thumbnails; });
-    add("sidebar-contents", "Table of Contents", "⌃⌥3", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Contents); }, pdf, [this]{ return m_sidebarMode == SidebarMode::Contents; });
-    add("sidebar-notes", "Highlights and Notes", "⌃⌥4", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Notes); }, doc, [this]{ return m_sidebarMode == SidebarMode::Notes; });
-    add("markup", "Show Markup Toolbar", "⌃⇧M", [this]{ setMarkupShown(!m_markupShown); }, doc, [this]{ return m_markupShown; });
-    add("actual-size", "Actual Size", "⌃0", [this]{ view.actualSize(); }, doc);
-    add("zoom-fit", "Zoom to Fit", "⌃9", [this]{ view.zoomToFit(); }, doc);
-    add("zoom-in", "Zoom In", "⌃+", [this]{ view.zoomIn(); }, [this]{ return document() && view.zoom() < DocumentView::MaxZoom; });
-    add("zoom-out", "Zoom Out", "⌃−", [this]{ view.zoomOut(); }, [this]{ return document() && view.zoom() > DocumentView::MinZoom; });
-    add("zoom-selection", "Zoom to Selection", "⌃*", [this]{ view.zoomToSelection(); }, [this]{ return view.hasSelection(); });
-    add("slideshow", "Slideshow", "⌃⇧F", [this]{ setSlideshow(!m_slideshow); }, doc);
-    add("fullscreen", "Enter Full Screen", "F11", [this]{ setFullscreen(!fullscreen()); });
+    m_commands.add("continuous", "Continuous Scroll", "⌃1", [this]{ view.setPageLayout(L::Continuous); }, pdf, [this]{ return view.pageLayout() == L::Continuous; });
+    m_commands.add("single", "Single Page", "⌃2", [this]{ view.setPageLayout(L::Single); }, pdf, [this]{ return view.pageLayout() == L::Single; });
+    m_commands.add("sidebar-hide", "Hide Sidebar", "⌃⌥1", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Hidden); }, {}, [this]{ return m_sidebarMode == SidebarMode::Hidden; });
+    m_commands.add("sidebar-thumbnails", "Thumbnails", "⌃⌥2", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Thumbnails); }, {}, [this]{ return m_sidebarMode == SidebarMode::Thumbnails; });
+    m_commands.add("sidebar-contents", "Table of Contents", "⌃⌥3", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Contents); }, pdf, [this]{ return m_sidebarMode == SidebarMode::Contents; });
+    m_commands.add("sidebar-notes", "Highlights and Notes", "⌃⌥4", [this]{ m_userSidebar = true; setSidebarMode(SidebarMode::Notes); }, doc, [this]{ return m_sidebarMode == SidebarMode::Notes; });
+    m_commands.add("markup", "Show Markup Toolbar", "⌃⇧M", [this]{ setMarkupShown(!m_markupShown); }, doc, [this]{ return m_markupShown; });
+    m_commands.add("actual-size", "Actual Size", "⌃0", [this]{ view.actualSize(); }, doc);
+    m_commands.add("zoom-fit", "Zoom to Fit", "⌃9", [this]{ view.zoomToFit(); }, doc);
+    m_commands.add("zoom-in", "Zoom In", "⌃+", [this]{ view.zoomIn(); }, [this]{ return document() && view.zoom() < DocumentView::MaxZoom; });
+    m_commands.add("zoom-out", "Zoom Out", "⌃−", [this]{ view.zoomOut(); }, [this]{ return document() && view.zoom() > DocumentView::MinZoom; });
+    m_commands.add("zoom-selection", "Zoom to Selection", "⌃*", [this]{ view.zoomToSelection(); }, [this]{ return view.hasSelection(); });
+    m_commands.add("slideshow", "Slideshow", "⌃⇧F", [this]{ setSlideshow(!m_slideshow); }, doc);
+    m_commands.add("fullscreen", "Enter Full Screen", "F11", [this]{ setFullscreen(!fullscreen()); });
 
     /* Go */
 
-    add("previous", "Previous", "PgUp", [this]{ if (!view.pageDown(false)) nextPage(false); }, doc);
-    add("next", "Next", "PgDn", [this]{ if (!view.pageDown(true)) nextPage(true); }, doc);
-    add("previous-page", "Previous Page", "⌥↑", [this]{ nextPage(false); }, [this]{ return document() && (view.currentPage() > 0 || m_current > 0); });
-    add("next-page", "Next Page", "⌥↓", [this]{ nextPage(true); }, [this]{ return document() && (view.currentPage() + 1 < document()->pageCount() || m_current + 1 < m_docs.size()); });
-    add("first-page", "First Page", "Home", [this]{ view.goToPage(0); }, pdf);
-    add("last-page", "Last Page", "End", [this]{ view.goToPage(document()->pageCount() - 1); }, pdf);
-    add("previous-document", "Previous Document", "⌥PgUp", [this]{ selectDocument(m_current - 1); }, [this]{ return m_current > 0; });
-    add("next-document", "Next Document", "⌥PgDn", [this]{ selectDocument(m_current + 1); }, [this]{ return m_current + 1 < m_docs.size(); });
-    add("go-to-page", "Go to Page…", "⌃⌥G", [this]{ goToPageDialog(); }, pdf);
+    m_commands.add("previous", "Previous", "PgUp", [this]{ if (!view.pageDown(false)) nextPage(false); }, doc);
+    m_commands.add("next", "Next", "PgDn", [this]{ if (!view.pageDown(true)) nextPage(true); }, doc);
+    m_commands.add("previous-page", "Previous Page", "⌥↑", [this]{ nextPage(false); }, [this]{ return document() && (view.currentPage() > 0 || m_current > 0); });
+    m_commands.add("next-page", "Next Page", "⌥↓", [this]{ nextPage(true); }, [this]{ return document() && (view.currentPage() + 1 < document()->pageCount() || m_current + 1 < m_docs.size()); });
+    m_commands.add("first-page", "First Page", "Home", [this]{ view.goToPage(0); }, pdf);
+    m_commands.add("last-page", "Last Page", "End", [this]{ view.goToPage(document()->pageCount() - 1); }, pdf);
+    m_commands.add("previous-document", "Previous Document", "⌥PgUp", [this]{ selectDocument(m_current - 1); }, [this]{ return m_current > 0; });
+    m_commands.add("next-document", "Next Document", "⌥PgDn", [this]{ selectDocument(m_current + 1); }, [this]{ return m_current + 1 < m_docs.size(); });
+    m_commands.add("go-to-page", "Go to Page…", "⌃⌥G", [this]{ goToPageDialog(); }, pdf);
 
     /* Tools */
 
-    add("tool-text-select", "Text Selection", "", [this]{ setTool(Tool::TextSelect); }, pdf, [this]{ return view.tool() == Tool::TextSelect; });
-    add("tool-select", "Rectangular Selection", "", [this]{ setTool(Tool::Select); }, doc, [this]{ return view.tool() == Tool::Select; });
-    add("tool-highlight", "Highlight Text", "⌃⌥H", [this]{ setTool(Tool::Highlight); }, pdf, [this]{ return view.tool() == Tool::Highlight; });
-    add("tool-rectangle", "Rectangle", "⌃⌥R", [this]{ setTool(Tool::Rectangle); }, doc, [this]{ return view.tool() == Tool::Rectangle; });
-    add("tool-oval", "Oval", "⌃⌥O", [this]{ setTool(Tool::Oval); }, doc, [this]{ return view.tool() == Tool::Oval; });
-    add("tool-line", "Line", "⌃⌥L", [this]{ setTool(Tool::Line); }, doc, [this]{ return view.tool() == Tool::Line; });
-    add("tool-arrow", "Arrow", "⌃⌥A", [this]{ setTool(Tool::Arrow); }, doc, [this]{ return view.tool() == Tool::Arrow; });
-    add("tool-text", "Text", "⌃⌥T", [this]{ setTool(Tool::Text); }, doc, [this]{ return view.tool() == Tool::Text; });
-    add("tool-note", "Note", "⌃⌥N", [this]{ setTool(Tool::Note); }, pdf, [this]{ return view.tool() == Tool::Note; });
-    add("tool-sketch", "Sketch", "⌃⌥S", [this]{ setTool(Tool::Sketch); }, doc, [this]{ return view.tool() == Tool::Sketch; });
-    add("adjust-color", "Adjust Color…", "⌃⌥C", [this]{ showAdjustColor(); }, picture);
-    add("adjust-size", "Adjust Size…", "", [this]{ adjustSize(); }, picture);
-    add("crop", "Crop", "⌃K", [this]{ crop(); }, [this, picture]{ return picture() && view.hasSelection(); });
-    add("rotate-left", "Rotate Left", "⌃L", [this]{ if (document()) document()->rotate(false); }, doc);
-    add("rotate-right", "Rotate Right", "⌃R", [this]{ if (document()) document()->rotate(true); }, doc);
-    add("flip-horizontal", "Flip Horizontal", "", [this]{ document()->flip(true); }, picture);
-    add("flip-vertical", "Flip Vertical", "", [this]{ document()->flip(false); }, picture);
-    add("inspector", "Show Inspector", "⌃I", [this]{ showInspector(); }, {}, [this]{ return m_inspector && m_inspector->mapped(); });
+    m_commands.add("tool-text-select", "Text Selection", "", [this]{ setTool(Tool::TextSelect); }, pdf, [this]{ return view.tool() == Tool::TextSelect; });
+    m_commands.add("tool-select", "Rectangular Selection", "", [this]{ setTool(Tool::Select); }, doc, [this]{ return view.tool() == Tool::Select; });
+    m_commands.add("tool-highlight", "Highlight Text", "⌃⌥H", [this]{ setTool(Tool::Highlight); }, pdf, [this]{ return view.tool() == Tool::Highlight; });
+    m_commands.add("tool-rectangle", "Rectangle", "⌃⌥R", [this]{ setTool(Tool::Rectangle); }, doc, [this]{ return view.tool() == Tool::Rectangle; });
+    m_commands.add("tool-oval", "Oval", "⌃⌥O", [this]{ setTool(Tool::Oval); }, doc, [this]{ return view.tool() == Tool::Oval; });
+    m_commands.add("tool-line", "Line", "⌃⌥L", [this]{ setTool(Tool::Line); }, doc, [this]{ return view.tool() == Tool::Line; });
+    m_commands.add("tool-arrow", "Arrow", "⌃⌥A", [this]{ setTool(Tool::Arrow); }, doc, [this]{ return view.tool() == Tool::Arrow; });
+    m_commands.add("tool-text", "Text", "⌃⌥T", [this]{ setTool(Tool::Text); }, doc, [this]{ return view.tool() == Tool::Text; });
+    m_commands.add("tool-note", "Note", "⌃⌥N", [this]{ setTool(Tool::Note); }, pdf, [this]{ return view.tool() == Tool::Note; });
+    m_commands.add("tool-sketch", "Sketch", "⌃⌥S", [this]{ setTool(Tool::Sketch); }, doc, [this]{ return view.tool() == Tool::Sketch; });
+    m_commands.add("adjust-color", "Adjust Color…", "⌃⌥C", [this]{ showAdjustColor(); }, picture);
+    m_commands.add("adjust-size", "Adjust Size…", "", [this]{ adjustSize(); }, picture);
+    m_commands.add("crop", "Crop", "⌃K", [this]{ crop(); }, [this, picture]{ return picture() && view.hasSelection(); });
+    m_commands.add("rotate-left", "Rotate Left", "⌃L", [this]{ if (document()) document()->rotate(false); }, doc);
+    m_commands.add("rotate-right", "Rotate Right", "⌃R", [this]{ if (document()) document()->rotate(true); }, doc);
+    m_commands.add("flip-horizontal", "Flip Horizontal", "", [this]{ document()->flip(true); }, picture);
+    m_commands.add("flip-vertical", "Flip Vertical", "", [this]{ document()->flip(false); }, picture);
+    m_commands.add("inspector", "Show Inspector", "⌃I", [this]{ showInspector(); }, {}, [this]{ return m_inspector && m_inspector->mapped(); });
 
     // Window
-    add("minimize", "Minimize", "⌃M", [this]{ setMinimized(); });
-    add("zoom-window", "Zoom", "", [this]{ setMaximized(!maximized()); });
-    add("bring-all-to-front", "Bring All to Front", "", [this]{
+    m_commands.add("minimize", "Minimize", "⌃M", [this]{ setMinimized(); });
+    m_commands.add("zoom-window", "Zoom", "", [this]{ setMaximized(!maximized()); });
+    m_commands.add("bring-all-to-front", "Bring All to Front", "", [this]{
         // The others first, this one last (on top)
         for (ViewerWindow *window : App::Windows())
             if (window != this)
@@ -735,62 +627,71 @@ void ViewerWindow::addCommands() noexcept
     });
 
     // Help
-    add("help", "Retina Help", "", []{ CZProcess::SpawnDetached({ "xdg-open", "https://github.com/CuarzoSoftware/Retina#readme" }); });
+    m_commands.add("help", "Retina Help", "", []{ CZProcess::SpawnDetached({ "xdg-open", "https://github.com/CuarzoSoftware/Retina#readme" }); });
+
+    // Their titles now
+    m_commands.find("undo")->dynamicTitle = [this]{ return document() && document()->canUndo() ? "Undo " + document()->undoName() : std::string("Undo"); };
+    m_commands.find("redo")->dynamicTitle = [this]{ return document() && document()->canRedo() ? "Redo " + document()->redoName() : std::string("Redo"); };
+    m_commands.find("fullscreen")->dynamicTitle = [this]{ return fullscreen() ? "Exit Full Screen" : "Enter Full Screen"; };
+    m_commands.find("slideshow")->dynamicTitle = [this]{ return m_slideshow ? "End Slideshow" : "Slideshow"; };
+
+    m_commands.onRun.subscribe(this, [this](const std::string &){ scheduleUpdate(); });
+    m_commands.addList("recent", []{ return App::RecentItems(); });
+    m_commands.addList("windows", [this]{
+        std::vector<MCommands::Item> items;
+
+        for (ViewerWindow *window : App::Windows())
+        {
+            if (items.empty())
+                items.emplace_back(); // A divider
+
+            // This one checked, like Preview's
+            items.push_back({ .title = window->windowName(), .run = [window]{
+                const auto open { App::Windows() };
+
+                if (std::find(open.begin(), open.end(), window) != open.end())
+                    window->activate();
+            }, .checked = window == this });
+        }
+
+        return items;
+    });
+
+    m_commands.setMenuBar({
+        { "File", { "new-from-clipboard", "open", ">Open Recent", "@recent", "<", "-", "close", "save", "save-as", "duplicate", "-", "export", "export-pdf", "-", "quit" } },
+        { "Edit", { "undo", "redo", "-", "cut", "copy", "paste", "delete", "select-all", "deselect", "-", "find", "find-next", "find-previous" } },
+        { "View", { "continuous", "single", "-", "sidebar-hide", "sidebar-thumbnails", "sidebar-contents", "sidebar-notes", "-", "markup", "-",
+                    "actual-size", "zoom-fit", "zoom-in", "zoom-out", "zoom-selection", "-", "slideshow", "fullscreen" } },
+        { "Go", { "previous", "next", "-", "previous-page", "next-page", "first-page", "last-page", "-", "previous-document", "next-document", "-", "go-to-page" } },
+        { "Tools", { "tool-text-select", "tool-select", "-",
+                     ">Annotate", "tool-highlight", "tool-rectangle", "tool-oval", "tool-line", "tool-arrow", "tool-text", "tool-note", "tool-sketch", "<", "-",
+                     "adjust-color", "adjust-size", "-", "crop", "rotate-left", "rotate-right", "flip-horizontal", "flip-vertical", "-", "inspector" } },
+        { "Window", { "minimize", "zoom-window", "-", "bring-all-to-front", "@windows" } },
+        { "Help", { "help" } } });
 }
 
 void ViewerWindow::command(const std::string &id) noexcept
 {
-    const auto it { m_commands.find(id) };
-
-    if (it == m_commands.end() || (it->second.enabled && !it->second.enabled()))
-        return;
-
-    it->second.run();
-    scheduleUpdate();
+    m_commands.run(id);
 }
 
 void ViewerWindow::keyboardKeyEvent(const CZKeyboardKeyEvent &e)
 {
     MToplevel::keyboardKeyEvent(e);
 
-    // The modifiers as these events say (in order: the keymap's state may be ahead of them)
-    switch (e.code)
-    {
-    case KEY_LEFTCTRL:  case KEY_RIGHTCTRL:  m_ctrl = e.isPressed; break;
-    case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: m_shift = e.isPressed; break;
-    case KEY_LEFTALT:   case KEY_RIGHTALT:   m_alt = e.isPressed; break;
-    default: break;
-    }
-
     if (!e.isPressed)
         return;
+
+    if (const std::string id { m_commands.match(e) }; !id.empty())
+        return command(id);
 
     // Typing in a field (search, a mark's text): the keys are its own
     if (dynamic_cast<AKCoreTextEditor*>(scene().keyboardFocus()))
         return;
 
-    uint32_t code { e.code };
-
-    if (code == KEY_DELETE)
-        code = KEY_BACKSPACE;
-    else if (code == KEY_KPPLUS)
-        code = KEY_EQUAL;
-    else if (code == KEY_KPMINUS)
-        code = KEY_MINUS;
-
-    const bool ctrl { m_ctrl }, shift { m_shift }, alt { m_alt };
-
-    for (const auto &id : m_commandOrder)
-    {
-        const Command &c { m_commands[id] };
-
-        // + is = with or without Shift
-        if (c.key != 0 && c.key == code && c.ctrl == ctrl && c.alt == alt && (c.shift == shift || code == KEY_EQUAL))
-        {
-            command(id);
-            return;
-        }
-    }
+    const uint32_t code { e.code };
+    auto keymap { CZCore::Get()->keymap() };
+    const bool ctrl { keymap && keymap->ctrl() }, shift { keymap && keymap->shift() };
 
     if (ctrl || !document())
         return;
@@ -896,208 +797,6 @@ void ViewerWindow::pointerButtonEvent(const CZPointerButtonEvent &e)
 
 /* ------------------------------------------ Menus ------------------------------------------ */
 
-void ViewerWindow::buildMenuBar() noexcept
-{
-    auto heaven { App::Heaven() };
-
-    if (!heaven)
-        return;
-
-    m_topbar = HNTopbar::Make();
-
-    if (!m_topbar)
-        return;
-
-    const std::vector<std::pair<std::string, std::vector<std::string>>> menus {
-        { "File", { "new-from-clipboard", "open", "recent", "-", "close", "save", "save-as", "duplicate", "-", "export", "export-pdf", "-", "quit" } },
-        { "Edit", { "undo", "redo", "-", "cut", "copy", "paste", "delete", "select-all", "deselect", "-", "find", "find-next", "find-previous" } },
-        { "View", { "continuous", "single", "-", "sidebar-hide", "sidebar-thumbnails", "sidebar-contents", "sidebar-notes", "-", "markup", "-",
-                    "actual-size", "zoom-fit", "zoom-in", "zoom-out", "zoom-selection", "-", "slideshow", "fullscreen" } },
-        { "Go", { "previous", "next", "-", "previous-page", "next-page", "first-page", "last-page", "-", "previous-document", "next-document", "-", "go-to-page" } },
-        { "Tools", { "tool-text-select", "tool-select", "-",
-                     ">Annotate:tool-highlight,tool-rectangle,tool-oval,tool-line,tool-arrow,tool-text,tool-note,tool-sketch", "-",
-                     "adjust-color", "adjust-size", "-", "crop", "rotate-left", "rotate-right", "flip-horizontal", "flip-vertical", "-", "inspector" } },
-        { "Window", { "minimize", "zoom-window", "-", "bring-all-to-front", "windows" } },
-        { "Help", { "help" } } };
-
-    const auto addItem { [this](const std::string &id, HNMenu *menu) {
-        const Command &c { m_commands[id] };
-
-        if (c.checked)
-        {
-            auto toggle { HNToggle::Make(c.title, "", c.shortcut, c.checked(), true, menu) };
-
-            if (!toggle)
-                return;
-
-            toggle->onClicked.subscribe(this, [this, id](HNObject*){ command(id); });
-            m_menuToggles.emplace_back(id, toggle);
-            return;
-        }
-
-        auto action { HNAction::Make(c.title, "", c.shortcut, true, menu) };
-
-        if (!action)
-            return;
-
-        action->onClicked.subscribe(this, [this, id](HNObject*){ command(id); });
-        m_menuActions.emplace_back(id, action);
-    } };
-
-    for (const auto &[menuTitle, ids] : menus)
-    {
-        auto menu { HNMenu::Make(menuTitle, "", true, m_topbar.get()) };
-
-        if (!menu)
-            continue;
-
-        m_menuObjects.emplace_back(menu);
-
-        for (const auto &id : ids)
-        {
-            if (id == "-")
-                m_menuObjects.emplace_back(HNDivider::Make("", menu.get()));
-            else if (id == "recent")
-            {
-                m_recentMenu = HNMenu::Make("Open Recent", "", true, menu.get());
-
-                if (!m_recentMenu)
-                    continue;
-
-                m_menuObjects.emplace_back(m_recentMenu);
-                m_recentMenu->onAboutToShow.subscribe(this, [this](HNMenu*){ fillRecentMenu(); });
-                fillRecentMenu();
-            }
-            else if (id == "windows")
-            {
-                // Listed at the menu's end, as they are when it opens
-                m_windowMenu = menu;
-                m_windowMenu->onAboutToShow.subscribe(this, [this](HNMenu*){ fillWindowMenu(); });
-                fillWindowMenu();
-            }
-            else if (id[0] == '>')
-            {
-                // A submenu: ">Title:id,id…"
-                const size_t colon { id.find(':') };
-                auto sub { HNMenu::Make(id.substr(1, colon - 1), "", true, menu.get()) };
-
-                if (!sub)
-                    continue;
-
-                m_menuObjects.emplace_back(sub);
-
-                for (size_t start = colon + 1; start <= id.size(); )
-                {
-                    const size_t comma { std::min(id.find(',', start), id.size()) };
-                    addItem(id.substr(start, comma - start), sub.get());
-                    start = comma + 1;
-                }
-            }
-            else
-                addItem(id, menu.get());
-        }
-    }
-
-    heaven->onQuit.subscribe(this, []{ App::QuitAll(); });
-}
-
-void ViewerWindow::fillWindowMenu() noexcept
-{
-    if (!m_windowMenu)
-        return;
-
-    m_windowItems.clear();
-    const auto windows { App::Windows() };
-
-    if (!windows.empty())
-        m_windowItems.emplace_back(HNDivider::Make("", m_windowMenu.get()));
-
-    for (ViewerWindow *window : windows)
-    {
-        // This one checked, like Preview's
-        auto item { HNToggle::Make(window->windowName(), "", "", window == this, true, m_windowMenu.get()) };
-
-        if (!item)
-            continue;
-
-        item->onClicked.subscribe(this, [window](HNObject*){
-            const auto open { App::Windows() };
-
-            if (std::find(open.begin(), open.end(), window) != open.end())
-                window->activate();
-        });
-        m_windowItems.emplace_back(item);
-    }
-
-    if (auto heaven { App::Heaven() })
-        heaven->commit();
-}
-
-void ViewerWindow::fillRecentMenu() noexcept
-{
-    if (!m_recentMenu)
-        return;
-
-    m_recentItems.clear();
-
-    for (const fs::path &path : App::Recents())
-    {
-        auto item { HNAction::Make(path.filename().string(), "", "", true, m_recentMenu.get()) };
-
-        if (!item)
-            continue;
-
-        item->onClicked.subscribe(this, [path](HNObject*){ App::Open({ path }); });
-        m_recentItems.emplace_back(item);
-    }
-
-    if (!App::Recents().empty())
-        m_recentItems.emplace_back(HNDivider::Make("", m_recentMenu.get()));
-
-    auto clear { HNAction::Make("Clear Menu", "", "", !App::Recents().empty(), m_recentMenu.get()) };
-
-    if (clear)
-    {
-        clear->onClicked.subscribe(this, [](HNObject*){ App::ClearRecents(); });
-        m_recentItems.emplace_back(clear);
-    }
-
-    if (auto heaven { App::Heaven() })
-        heaven->commit();
-}
-
-void ViewerWindow::updateMenuBar() noexcept
-{
-    auto heaven { App::Heaven() };
-
-    if (!heaven || !m_topbar)
-        return;
-
-    for (const auto &[id, action] : m_menuActions)
-    {
-        const Command &c { m_commands[id] };
-        action->setEnabled(!c.enabled || c.enabled());
-
-        if (id == "undo")
-            action->setTitle(document() && document()->canUndo() ? "Undo " + document()->undoName() : "Undo");
-        else if (id == "redo")
-            action->setTitle(document() && document()->canRedo() ? "Redo " + document()->redoName() : "Redo");
-        else if (id == "fullscreen")
-            action->setTitle(fullscreen() ? "Exit Full Screen" : "Enter Full Screen");
-        else if (id == "slideshow")
-            action->setTitle(m_slideshow ? "End Slideshow" : "Slideshow");
-    }
-
-    for (const auto &[id, toggle] : m_menuToggles)
-    {
-        const Command &c { m_commands[id] };
-        toggle->setEnabled(!c.enabled || c.enabled());
-        toggle->setChecked(c.checked());
-    }
-
-    heaven->commit();
-}
-
 /* ------------------------------------------ Update ------------------------------------------ */
 
 void ViewerWindow::scheduleUpdate() noexcept
@@ -1114,7 +813,7 @@ void ViewerWindow::update() noexcept
     updateSidebar();
 
     if (states().has(CZWinActivated))
-        updateMenuBar();
+        m_commands.update();
 
     // The text being edited follows its mark (zoom, scroll)
     if (m_editing)
@@ -1154,11 +853,7 @@ void ViewerWindow::updateTitle() noexcept
     }
 
     std::string name { doc->name() };
-    const bool renamed { title.text() != name };
     title.setText(name);
-
-    if (renamed)
-        App::WindowsChanged(); // The Window menus show its name
 
     std::string sub;
 
@@ -1187,7 +882,7 @@ void ViewerWindow::updateToolbars() noexcept
     Document *doc { document() };
     const bool pdf { doc && doc->pdf() }, picture { doc && !doc->pdf() };
     const Tool tool { view.tool() };
-    const auto enabled { [this](const char *id){ const Command &c { m_commands[id] }; return !c.enabled || c.enabled(); } };
+    const auto enabled { [this](const char *id){ return m_commands.enabled(id); } };
 
     windowButtonsBox.setVisible(m_sidebarMode == SidebarMode::Hidden);
     zoomInButton.setEnabled(enabled("zoom-in"));
@@ -1397,7 +1092,7 @@ void ViewerWindow::askPassword(const fs::path &path, bool wrong) noexcept
         return true;
     } };
 
-    field.onSubmit.subscribe(d.get(), [this](const std::string &){ if (m_dialog) m_dialog->accept(); });
+    field.onSubmit.subscribe(d.get(), [this](const std::string &){ if (this->dialog()) this->dialog()->accept(); });
     d->addButton("Cancel", MDialog::Role::Cancel, [this]{
         later([this]{
             if (!m_pending.empty())
@@ -1407,7 +1102,7 @@ void ViewerWindow::askPassword(const fs::path &path, bool wrong) noexcept
         return true;
     });
     d->addButton("Open", MDialog::Role::Default, tryOpen);
-    dialog(std::move(d));
+    showDialog(std::move(d));
     later([input]{ input->focus(); });
 }
 
@@ -1700,7 +1395,7 @@ void ViewerWindow::exportDialog(bool asPdf) noexcept
         later([this, format, q]{ exportTo(format, q); });
         return true;
     });
-    dialog(std::move(d));
+    showDialog(std::move(d));
 }
 
 void ViewerWindow::exportTo(Format format, float quality) noexcept
@@ -1775,7 +1470,7 @@ void ViewerWindow::confirmClose(size_t index, std::function<void()> then) noexce
         });
         return true;
     });
-    dialog(std::move(d));
+    showDialog(std::move(d));
 }
 
 void ViewerWindow::restoreWindowState(const App::WindowState &state) noexcept
@@ -1917,12 +1612,15 @@ void ViewerWindow::selectRow(size_t index) noexcept
     const Row row { m_rows[index] };
 
     // Several marks: of this document, in the list
-    if (row.annotation && row.doc == m_current && (m_ctrl || m_shift) && view.selectedAnnotation())
+    auto keymap { CZCore::Get()->keymap() };
+    const bool ctrl { keymap && keymap->ctrl() }, shift { keymap && keymap->shift() };
+
+    if (row.annotation && row.doc == m_current && (ctrl || shift) && view.selectedAnnotation())
     {
         std::vector<size_t> marks { view.selectedAnnotations() };
         size_t primary { *row.annotation };
 
-        if (m_shift)
+        if (shift)
         {
             const size_t anchor { m_rowAnchor.value_or(*view.selectedAnnotation()) };
             marks.clear();
@@ -2096,7 +1794,7 @@ void ViewerWindow::goToPageDialog() noexcept
     auto &field { d->own(std::make_unique<AKTextInput>("Page", &d->content)) };
     field.setText(std::to_string(view.currentPage() + 1));
     AKTextInput *input { &field };
-    field.onSubmit.subscribe(d.get(), [this](const std::string &){ if (m_dialog) m_dialog->accept(); });
+    field.onSubmit.subscribe(d.get(), [this](const std::string &){ if (this->dialog()) this->dialog()->accept(); });
     d->addButton("Cancel", MDialog::Role::Cancel);
     d->addButton("Go", MDialog::Role::Default, [this, input]{
         try
@@ -2113,7 +1811,7 @@ void ViewerWindow::goToPageDialog() noexcept
 
         return false; // Stays open: not a page
     });
-    dialog(std::move(d));
+    showDialog(std::move(d));
     later([input]{ input->focus(); });
 }
 
@@ -2150,9 +1848,8 @@ void ViewerWindow::showSidebarMenu(const CZInputEvent *grab) noexcept
 
     for (const char *id : { "sidebar-hide", "sidebar-thumbnails", "sidebar-contents", "sidebar-notes" })
     {
-        const Command &c { m_commands[id] };
-        const std::string label { (c.checked() ? "✓ " : "    ") + c.title };
-        m_menu.addAction(label, [this, id = std::string(id)]{ command(id); }, !c.enabled || c.enabled());
+        const std::string label { (m_commands.checked(id) ? "✓ " : "    ") + m_commands.title(id) };
+        m_menu.addAction(label, [this, id = std::string(id)]{ command(id); }, m_commands.enabled(id));
     }
 
     m_menu.popup(sidebarButton, grab);
@@ -2438,7 +2135,7 @@ void ViewerWindow::adjustSize() noexcept
 
         return true;
     });
-    dialog(std::move(d));
+    showDialog(std::move(d));
 }
 
 void ViewerWindow::showAdjustColor() noexcept
@@ -2571,25 +2268,7 @@ void ViewerWindow::alert(const std::string &titleText, const std::string &messag
             later(then);
         return true;
     });
-    dialog(std::move(d));
-}
-
-void ViewerWindow::dialog(std::unique_ptr<MDialog> d) noexcept
-{
-    // One at a time: the one shown is replaced
-    if (m_dialog)
-        m_dialog->setMapped(false);
-
-    m_dialog = std::move(d);
-    m_dialog->open(*this);
-}
-
-void ViewerWindow::later(std::function<void()> fn) noexcept
-{
-    m_later.emplace_back(std::move(fn));
-
-    if (!m_laterTimer.running())
-        m_laterTimer.start(0);
+    showDialog(std::move(d));
 }
 
 }

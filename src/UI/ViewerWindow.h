@@ -5,6 +5,7 @@
 #include <UI/Widgets.h>
 #include <Core/Document.h>
 #include <UI/DocumentView.h>
+#include <CZ/Marco/MCommands.h>
 #include <CZ/Marco/Roles/MToplevel.h>
 #include <CZ/Marco/Roles/MDialog.h>
 #include <CZ/Marco/Roles/MMenu.h>
@@ -68,9 +69,6 @@ public:
     /// What the Window menu lists it as (its document's name).
     const std::string &windowName() const noexcept { return title.text(); }
 
-    /// Lists the windows at the end of its Window menu (see App::WindowsChanged()).
-    void fillWindowMenu() noexcept;
-
     /// Before it's mapped: the size and state a PDF's window was left with (App::LastWindow()).
     void restoreWindowState(const App::WindowState &state) noexcept;
 
@@ -87,16 +85,6 @@ private:
     bool m_wasEnlarged { false };       // Maximized or full screen, at the last states change
     bool m_restoringNormalSize { false }; // Back from enlarged: its normal size, until resized
 
-    struct Command
-    {
-        std::string title, shortcut;  ///< As the menu bar shows them ("⌃⇧S")
-        uint32_t key { 0 };           ///< From the shortcut
-        bool ctrl {}, shift {}, alt {};
-        std::function<void()> run;
-        std::function<bool()> enabled; ///< Empty: always
-        std::function<bool()> checked; ///< Set: a toggle in the menu bar
-    };
-
     /* Building */
 
     void buildToolbar() noexcept;
@@ -104,10 +92,6 @@ private:
     void buildMarkupBar() noexcept;
     void buildSidebar() noexcept;
     void addCommands() noexcept;
-    void add(const std::string &id, const std::string &title, const std::string &shortcut, std::function<void()> run,
-             std::function<bool()> enabled = {}, std::function<bool()> checked = {}) noexcept;
-    void buildMenuBar() noexcept;
-    void fillRecentMenu() noexcept;
 
     /* State shown */
 
@@ -115,7 +99,6 @@ private:
     void update() noexcept;
     void updateTitle() noexcept;
     void updateToolbars() noexcept;
-    void updateMenuBar() noexcept;
     void updateSidebar() noexcept;
 
     /* Documents */
@@ -177,8 +160,6 @@ private:
     /* Dialogs */
 
     void alert(const std::string &title, const std::string &message, std::function<void()> then = {}) noexcept;
-    void dialog(std::unique_ptr<CZ::MDialog> dialog) noexcept;
-    void later(std::function<void()> fn) noexcept;
 
     std::vector<std::unique_ptr<Document>> m_docs;
     size_t m_current { 0 };
@@ -250,36 +231,24 @@ private:
 
     SidebarMode m_sidebarMode { SidebarMode::Thumbnails };
     SidebarMode m_sidebarBeforeSlideshow { SidebarMode::Thumbnails };
-    bool m_ctrl { false }, m_shift { false }, m_alt { false }; // Held (see keyboardKeyEvent())
     bool m_markupShown { false }, m_slideshow { false }, m_closing { false }, m_userSidebar { false };
     Tool m_lastShape { Tool::Rectangle };
 
     /* Commands and menus */
 
-    std::map<std::string, Command> m_commands;
-    std::vector<std::string> m_commandOrder;
-    std::shared_ptr<CZ::HNClientAPI::HNTopbar> m_topbar;
-    std::vector<std::shared_ptr<CZ::HNClientAPI::HNObject>> m_menuObjects;
-    std::vector<std::pair<std::string, std::shared_ptr<CZ::HNClientAPI::HNAction>>> m_menuActions;
-    std::vector<std::pair<std::string, std::shared_ptr<CZ::HNClientAPI::HNToggle>>> m_menuToggles;
-    std::shared_ptr<CZ::HNClientAPI::HNMenu> m_recentMenu;
-    std::vector<std::shared_ptr<CZ::HNClientAPI::HNObject>> m_recentItems;
-    std::shared_ptr<CZ::HNClientAPI::HNMenu> m_windowMenu;
-    std::vector<std::shared_ptr<CZ::HNClientAPI::HNObject>> m_windowItems;
+    CZ::MCommands m_commands { this };
 
     /* Surfaces */
 
     CZ::MMenu m_menu;
     std::unique_ptr<CZ::MPopover> m_popover;
     std::vector<std::unique_ptr<CZ::AKNode>> m_popoverNodes;
-    std::unique_ptr<CZ::MDialog> m_dialog;
     std::vector<std::unique_ptr<CZ::AKNode>> m_dialogNodes;
     std::unique_ptr<AdjustColorWindow> m_adjustColor;
     std::unique_ptr<InspectorWindow> m_inspector;
     CZ::MFileChooser m_chooser;
 
-    CZ::CZTimer m_updateTimer, m_laterTimer;
-    std::vector<std::function<void()>> m_later;
+    CZ::CZTimer m_updateTimer;
     std::vector<CZ::CZListener*> m_docListeners;
 };
 
