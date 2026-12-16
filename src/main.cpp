@@ -76,5 +76,6 @@ int main(int argc, char **argv)
 
     const int status { app->run() };
     RT::App::SaveLastPages(); // However it quit: the page turned just before too
+    RT::App::Unload();
     return status;
 }

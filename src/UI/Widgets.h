@@ -4,6 +4,7 @@
 #include <Core/Document.h>
 #include <Core/Adjustments.h>
 #include <CZ/AK/Nodes/AKCanvas.h>
+#include <CZ/AK/Nodes/AKColorSwatch.h>
 #include <CZ/AK/Nodes/AKContainer.h>
 #include <CZ/AK/Nodes/AKCoreTextEditor.h>
 #include <CZ/AK/Nodes/AKFontIcon.h>
@@ -32,24 +33,7 @@ protected:
 };
 
 /// A color to choose (the style popovers). SK_ColorTRANSPARENT: "none" (a slashed circle).
-class Swatch final : public CZ::AKRoundSolidColor
-{
-public:
-    Swatch(SkColor color, CZ::AKNode *parent = nullptr) noexcept;
-    static constexpr float Size { 22.f };
-
-    void setSelected(bool selected) noexcept;
-    SkColor color() const noexcept { return m_color; }
-    std::function<void(SkColor)> onClick;
-
-    CZ::AKFontIcon none { "block", 18, this };
-
-protected:
-    void pointerButtonEvent(const CZ::CZPointerButtonEvent &e) override;
-
-private:
-    SkColor m_color;
-};
+using Swatch = CZ::AKColorSwatch;
 
 /// A page (or a picture) in the sidebar: its thumbnail over its number or name.
 class ThumbCell final : public CZ::AKContainer

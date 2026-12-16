@@ -20,7 +20,7 @@ cz_heaven_dep = dependency('cz-heaven-client', fallback : ['cz-heaven', 'cz_heav
 # PDFs: optional (without it Retina opens pictures only)
 poppler_dep = dependency('poppler-glib', required : get_option('pdf'))
 cairo_dep   = dependency('cairo', required : get_option('pdf'))
-retina_args = []
+retina_args = ['-DAPP_VERSION="' + meson.project_version() + '"']
 
 if poppler_dep.found() and cairo_dep.found()
     retina_args += '-DRT_PDF'

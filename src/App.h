@@ -63,6 +63,12 @@ namespace App
     /// Every window, to quit (each asks about unsaved changes).
     void QuitAll() noexcept;
 
+    /// Shows the "About Retina" window (the bar's "About" item).
+    void About(const std::string &activationToken) noexcept;
+
+    /// Destroys what's left before the app is.
+    void Unload() noexcept;
+
     /// The menu bar's connection (Heaven), shared by every window (nullptr: no menu bar).
     std::shared_ptr<CZ::HNClientAPI::HNClient> Heaven() noexcept;
 }

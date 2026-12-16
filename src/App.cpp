@@ -6,6 +6,7 @@
 #include <CZ/AK/AKClipboard.h>
 #include <CZ/Marco/MApp.h>
 #include <CZ/Marco/MFileChooser.h>
+#include <CZ/Marco/Roles/MAboutWindow.h>
 #include <CZ/Heaven/Client/HNClient.h>
 #include <CZ/Heaven/Client/HNTopbar.h>
 #include <CZ/Heaven/Client/HNMenu.h>
@@ -29,6 +30,7 @@ static std::vector<std::unique_ptr<ViewerWindow>> s_windows;
 static std::vector<fs::path> s_recents;
 static bool s_recentsLoaded { false };
 static std::unique_ptr<MFileChooser> s_chooser;
+static std::unique_ptr<MAboutWindow> s_about;
 
 // The menu bar while there's no window (e.g. started without files: only the Open dialog shows),
 // like Preview's with only its Open panel
@@ -513,6 +515,33 @@ void QuitAll() noexcept
     MApp::Get()->exit();
 }
 
+void About(const std::string &activationToken) noexcept
+{
+    if (!s_about)
+    {
+        s_about = std::make_unique<MAboutWindow>(MAboutWindow::Info {
+            .name = "Retina",
+            .version = APP_VERSION,
+            .description = "View, mark up and edit your pictures and PDF documents.",
+            .details = {
+                { "Developer", "Eduardo Hopperdietzel" },
+                { "Contact", "ehopperdietzel@gmail.com", "mailto:ehopperdietzel@gmail.com" },
+                { "Source Code", "github.com/CuarzoSoftware/Retina", "https://github.com/CuarzoSoftware/Retina" },
+                { "Report a Bug", "Issues on GitHub", "https://github.com/CuarzoSoftware/Retina/issues" },
+                { "License", "GNU LGPL 2.1", "https://github.com/CuarzoSoftware/Retina/blob/main/LICENSE" },
+                { "Part of", "Cuarzo Desktop", "https://github.com/CuarzoSoftware/Cuarzo" } },
+            .copyright = "Copyright © 2026 Eduardo Hopperdietzel",
+            .icon = "accessories-image-viewer" });
+    }
+
+    s_about->open(activationToken);
+}
+
+void Unload() noexcept
+{
+    s_about.reset();
+}
+
 std::shared_ptr<HNClientAPI::HNClient> Heaven() noexcept
 {
     static std::shared_ptr<HNClientAPI::HNClient> client;
@@ -537,6 +566,10 @@ std::shared_ptr<HNClientAPI::HNClient> Heaven() noexcept
                     heaven->commit();
                 }
             });
+
+            // The bar's own "About" item, in the menu with the app's name
+            client->onAbout.subscribe(app.get(), []{ About(Heaven()->activationToken()); });
+            client->commit();
         }
     }
 
