@@ -1769,7 +1769,8 @@ void DocumentView::pointerMoveEvent(const CZPointerMoveEvent &e)
     // The pointer in the page the drag started in (clamped to it)
     const auto pagePoint { [this](const SkPoint &view, size_t page) {
         SkMatrix inverse;
-        pageMatrix(page).invert(&inverse);
+        if (!pageMatrix(page).invert(&inverse))
+            inverse.reset(); // A page with no size: as is
         SkPoint pt { inverse.mapPoint(view) };
         const SkSize s { m_doc->unrotatedPageSize(page) };
         return SkPoint::Make(std::clamp(pt.x(), 0.f, s.width()), std::clamp(pt.y(), 0.f, s.height()));
@@ -1778,7 +1779,8 @@ void DocumentView::pointerMoveEvent(const CZPointerMoveEvent &e)
     // A view vector in page units
     const auto pageVector { [this](const SkVector &v, size_t page) {
         SkMatrix inverse;
-        pageMatrix(page).invert(&inverse);
+        if (!pageMatrix(page).invert(&inverse))
+            inverse.reset(); // A page with no size: as is
         return inverse.mapVector(v.x(), v.y());
     } };
 

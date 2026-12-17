@@ -1552,8 +1552,9 @@ void ViewerWindow::copy() noexcept
     SkPixmap pixmap { pixels.pixmap() };
     const SkIRect area { view.selectionPixels() };
 
-    if (!area.isEmpty())
-        pixels.pixmap().extractSubset(&pixmap, area);
+    // Outside the page: the whole page (pixmap is left as it was)
+    if (!area.isEmpty() && !pixels.pixmap().extractSubset(&pixmap, area))
+        pixmap = pixels.pixmap();
 
     sk_sp<SkData> png { Encode(pixmap, Format::PNG, 1.f) };
 
