@@ -3,6 +3,7 @@
 
 #include <Core/Document.h>
 #include <CZ/AK/Nodes/AKCanvas.h>
+#include <CZ/skia/core/SkBitmap.h>
 #include <CZ/AK/Input/AKKineticScroller.h>
 #include <CZ/Core/CZSignal.h>
 #include <CZ/Core/CZTimer.h>
@@ -100,6 +101,14 @@ public:
     /// Selects @p indexes, @p primary (one of them) the one dragged and restyled.
     void selectAnnotations(const std::vector<size_t> &indexes, size_t primary) noexcept;
 
+    /**
+     * @brief Adds @p image (e.g. pasted) to the current page as a mark that can be moved and resized.
+     *
+     * Centered in what's shown of the page, at its size unless larger than most of it (then
+     * smaller, keeping its proportions), and selected. Recorded for undo as "Paste".
+     */
+    void addImage(const sk_sp<SkImage> &image) noexcept;
+
     /// Where a mark is in the view (to edit its text over it).
     SkRect annotationViewRect(size_t index) const noexcept;
 
@@ -161,12 +170,16 @@ protected:
     void layoutEvent(const CZ::CZLayoutEvent &e) override;
     void pointerButtonEvent(const CZ::CZPointerButtonEvent &e) override;
     void pointerMoveEvent(const CZ::CZPointerMoveEvent &e) override;
+    void pointerEnterEvent(const CZ::CZPointerEnterEvent &e) override;
+    void pointerLeaveEvent(const CZ::CZPointerLeaveEvent &e) override;
     void pointerScrollEvent(const CZ::CZPointerScrollEvent &e) override;
     bool event(const CZ::CZEvent &e) noexcept override;
 
 private:
     std::function<void(SkColor)> m_pickColor;
     void updateCursor() noexcept;
+    bool m_pointerInside { false };
+    bool m_penCursorShown { false }; // The Sketch tool's pen (MApp::setCursorImage()) is shown
     /// Lays the pages out (for the zoom and the view's size), keeping the scroll in bounds.
     void relayout() noexcept;
     void clampScroll() noexcept;
@@ -202,6 +215,7 @@ private:
 
     void drawPage(SkCanvas &c, size_t page, float deviceScale, bool &rendered) noexcept;
     void drawOverlays(SkCanvas &c, size_t page) noexcept;
+    SkBitmap m_marksBitmap; // Where drawOverlays() draws the marks (on the CPU), kept between frames
 
     Document *m_doc {};
     CZ::CZListener *m_docListener {};

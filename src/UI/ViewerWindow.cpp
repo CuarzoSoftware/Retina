@@ -971,6 +971,7 @@ void ViewerWindow::updateSidebar() noexcept
                 case Annotation::Kind::Rectangle: text = "Rectangle"; icon = ToolIcon(Tool::Rectangle); break;
                 case Annotation::Kind::Oval:      text = "Oval"; icon = ToolIcon(Tool::Oval); break;
                 case Annotation::Kind::Sketch:    text = "Sketch"; icon = "gesture"; break;
+                case Annotation::Kind::Image:     text = "Image"; icon = "image"; break;
                 }
 
                 // Text on one line (a text box's or note's may have several)
@@ -1660,7 +1661,8 @@ void ViewerWindow::paste() noexcept
     if (!clipboard)
         return;
 
-    // A picture: added to the window as a new document
+    // A picture: into the picture shown (moved and resized there, part of it once saved), else
+    // added to the window as a new document (also with a PDF shown)
     clipboard->requestData({ "image/png", "image/jpeg", "image/webp", "image/bmp" }, [this](std::optional<AKClipboard::Format> data){
         if (!data)
             return;
@@ -1670,6 +1672,13 @@ void ViewerWindow::paste() noexcept
 
         if (!DecodeData(SkData::MakeWithCopy(data->second.data(), data->second.size()), bitmap, kind, error))
             return;
+
+        if (Document *current { document() }; current && !current->pdf())
+        {
+            bitmap.setImmutable();
+            view.addImage(bitmap.asImage());
+            return;
+        }
 
         if (auto doc { Document::FromBitmap(bitmap) })
         {

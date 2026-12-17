@@ -1,6 +1,7 @@
 #include <Core/Annotation.h>
 #include <CZ/AK/AKApp.h>
 #include <CZ/skia/core/SkPaint.h>
+#include <CZ/skia/core/SkBitmap.h>
 #include <CZ/skia/core/SkPathBuilder.h>
 #include <CZ/skia/core/SkRRect.h>
 #include <CZ/skia/modules/skparagraph/include/Paragraph.h>
@@ -39,6 +40,8 @@ SkRect Annotation::bounds() const noexcept
         return r;
     case Kind::Note:
         return SkRect::MakeXYWH(rect().x(), rect().y(), NoteSize, NoteSize);
+    case Kind::Image:
+        return rect(); // No border
     case Kind::Arrow:
         r = rect();
         r.outset(style.width * 3.f, style.width * 3.f); // The head
@@ -89,6 +92,7 @@ bool Annotation::hitTest(const SkPoint &p, float tolerance) const noexcept
     }
     case Kind::Text:
     case Kind::Note:
+    case Kind::Image:
     {
         SkRect r { bounds() };
         r.outset(tolerance, tolerance);
@@ -113,6 +117,27 @@ void Annotation::offset(float dx, float dy) noexcept
 
 void Annotation::transform(const SkMatrix &m, float scale) noexcept
 {
+    // A picture turns and flips with the page (only its box would otherwise)
+    if (kind == Kind::Image && image && !m.isScaleTranslate())
+    {
+        SkMatrix turn { m };
+        turn.setTranslateX(0.f);
+        turn.setTranslateY(0.f);
+        const SkRect turned { turn.mapRect(SkRect::MakeWH(image->width(), image->height())) };
+        SkBitmap bitmap;
+
+        if (bitmap.tryAllocN32Pixels(SkScalarRoundToInt(turned.width()), SkScalarRoundToInt(turned.height())))
+        {
+            bitmap.eraseColor(SK_ColorTRANSPARENT);
+            SkCanvas canvas { bitmap };
+            canvas.translate(-turned.left(), -turned.top());
+            canvas.concat(turn);
+            canvas.drawImage(image, 0.f, 0.f);
+            bitmap.setImmutable();
+            image = bitmap.asImage();
+        }
+    }
+
     if (isBox())
     {
         // Boxes stay upright (text isn't rotated): their mapped bounds
@@ -284,6 +309,10 @@ void Annotation::draw(SkCanvas &c) const noexcept
         if (SkColorGetA(style.fill) > 0)
             c.drawRect(rect(), fill);
         DrawText(c, text, rect(), style);
+        break;
+    case Kind::Image:
+        if (image)
+            c.drawImageRect(image, rect(), SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear));
         break;
     case Kind::Note:
     {

@@ -662,6 +662,8 @@ bool Pdf::Save(const fs::path &source, const std::string &password, const fs::pa
             poppler_annot_set_color(annot, &color);
             break;
         }
+        case Annotation::Kind::Image:
+            break; // Pasted into pictures only (see ViewerWindow::paste())
         }
 
         if (annot)

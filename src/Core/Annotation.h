@@ -3,6 +3,7 @@
 
 #include <CZ/skia/core/SkCanvas.h>
 #include <CZ/skia/core/SkColor.h>
+#include <CZ/skia/core/SkImage.h>
 #include <CZ/skia/core/SkMatrix.h>
 #include <CZ/skia/core/SkPath.h>
 #include <CZ/skia/core/SkRect.h>
@@ -31,7 +32,8 @@ struct Style
 inline constexpr SkColor HighlightColors[] { 0x80FFE01A, 0x8061D836, 0x803FA9F5, 0x80FF6BAE, 0x80B57BFF };
 
 /**
- * @brief A mark on a page: a shape, a sketch, a text box, a note or a highlight (Preview's markup).
+ * @brief A mark on a page: a shape, a sketch, a text box, a note, a highlight (Preview's markup) or
+ *        a pasted picture.
  *
  * Its geometry is in the page's units (pixels for pictures, points for PDFs), with the origin at
  * the page's top left corner. Until saved it's kept apart from the page: it can be selected,
@@ -40,7 +42,7 @@ inline constexpr SkColor HighlightColors[] { 0x80FFE01A, 0x8061D836, 0x803FA9F5,
  */
 struct Annotation
 {
-    enum class Kind { Line, Arrow, Rectangle, Oval, Sketch, Text, Note, Highlight };
+    enum class Kind { Line, Arrow, Rectangle, Oval, Sketch, Text, Note, Highlight, Image };
 
     Kind kind { Kind::Rectangle };
     size_t page { 0 };
@@ -48,12 +50,13 @@ struct Annotation
     std::vector<SkPoint> points;     ///< Sketch
     std::vector<SkRect> boxes;       ///< Highlight (one per line of text)
     std::string text;                ///< Text, Note
+    sk_sp<SkImage> image;            ///< Image: drawn stretched to its box (resized keeping its proportions)
     Style style;
 
     static constexpr float NoteSize { 22.f }; ///< A note's icon, page units
 
     /// Whether it's a box (its rect() matters), not a line, a sketch or a highlight.
-    bool isBox() const noexcept { return kind == Kind::Rectangle || kind == Kind::Oval || kind == Kind::Text || kind == Kind::Note; }
+    bool isBox() const noexcept { return kind == Kind::Rectangle || kind == Kind::Oval || kind == Kind::Text || kind == Kind::Note || kind == Kind::Image; }
 
     /// a and b as a sorted rect.
     SkRect rect() const noexcept { return SkRect::MakeLTRB(std::min(a.x(), b.x()), std::min(a.y(), b.y()), std::max(a.x(), b.x()), std::max(a.y(), b.y())); }

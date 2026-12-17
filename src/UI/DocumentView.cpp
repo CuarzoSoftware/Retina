@@ -3,6 +3,12 @@
 #include <CZ/Core/Events/CZLayoutEvent.h>
 #include <CZ/Core/Events/CZPointerButtonEvent.h>
 #include <CZ/Core/Events/CZPointerMoveEvent.h>
+#include <CZ/Core/Events/CZPointerEnterEvent.h>
+#include <CZ/Core/Events/CZPointerLeaveEvent.h>
+#include <CZ/Marco/MApp.h>
+#include <CZ/Marco/MScreen.h>
+#include <CZ/skia/core/SkBitmap.h>
+#include <CZ/skia/core/SkCanvas.h>
 #include <CZ/Core/Events/CZPointerScrollEvent.h>
 #include <CZ/Core/Events/CZPointerPinchBeginEvent.h>
 #include <CZ/Core/Events/CZPointerPinchUpdateEvent.h>
@@ -37,6 +43,10 @@ DocumentView::DocumentView(AKNode *parent) noexcept : AKCanvas(parent)
 
 DocumentView::~DocumentView() noexcept
 {
+    if (m_penCursorShown)
+        if (auto app { MApp::Get() })
+            app->clearCursorImage();
+
     delete m_docListener;
 }
 
@@ -667,15 +677,52 @@ void DocumentView::drawOverlays(SkCanvas &c, size_t page) noexcept
             c.drawRect(box, paint);
     }
 
-    // Marks
+    // Marks: drawn on the CPU (the same smooth edges as the saved file, whatever the GPU and its
+    // driver do with paths), into a picture of only the part of the screen they cover
     const auto &marks { m_doc->state().annotations };
+    std::vector<const Annotation*> shown;
+    SkRect area { SkRect::MakeEmpty() };
 
     for (size_t i = 0; i < marks.size(); i++)
         if (marks[i].page == page && i != m_hiddenAnnotation)
-            marks[i].draw(c);
+            shown.push_back(&marks[i]);
 
     if (m_creating && m_creating->page == page)
-        m_creating->draw(c);
+        shown.push_back(&*m_creating);
+
+    for (const Annotation *a : shown)
+        area.join(a->bounds().makeOutset(2.f, 2.f)); // Antialiased edges
+
+    SkIRect pixels { c.getTotalMatrix().mapRect(area).roundOut() };
+
+    if (!shown.empty() && pixels.intersect(c.getDeviceClipBounds()))
+    {
+        const SkImageInfo info { SkImageInfo::MakeN32Premul(pixels.width(), pixels.height()) };
+
+        if (m_marksBitmap.width() < info.width() || m_marksBitmap.height() < info.height())
+            m_marksBitmap.allocPixels(SkImageInfo::MakeN32Premul(std::max(info.width(), m_marksBitmap.width()), std::max(info.height(), m_marksBitmap.height())));
+
+        SkBitmap target;
+        m_marksBitmap.extractSubset(&target, SkIRect::MakeSize(info.dimensions()));
+        target.eraseColor(SK_ColorTRANSPARENT);
+
+        {
+            SkCanvas cpu { target };
+            SkMatrix m { c.getTotalMatrix() };
+            m.postTranslate(-float(pixels.x()), -float(pixels.y()));
+            cpu.setMatrix(m);
+            cpu.clipRect(SkRect::MakeWH(unrotated.width(), unrotated.height()));
+
+            for (const Annotation *a : shown)
+                a->draw(cpu);
+        }
+
+        // Pixel for pixel: no filtering
+        c.save();
+        c.resetMatrix();
+        c.drawImage(target.asImage(), float(pixels.x()), float(pixels.y()));
+        c.restore();
+    }
 
     c.restore();
 }
@@ -743,7 +790,7 @@ void DocumentView::draw(SkCanvas &c, const SkSize &size)
         frame.setStrokeWidth(1.f);
         frame.setColor(SelectionBlue);
 
-        if (points.empty() || a.kind == Annotation::Kind::Text)
+        if (points.empty() || a.kind == Annotation::Kind::Text || a.kind == Annotation::Kind::Image)
         {
             const SkRect bounds { pageMatrix(a.page).mapRect(a.bounds()) };
             const SkScalar dash[] { 4.f, 3.f };
@@ -814,6 +861,7 @@ std::vector<SkPoint> DocumentView::handles(size_t index) const noexcept
     case Annotation::Kind::Rectangle:
     case Annotation::Kind::Oval:
     case Annotation::Kind::Text:
+    case Annotation::Kind::Image:
     {
         const SkRect r { a.rect() };
         return { m.mapPoint({ r.left(), r.top() }), m.mapPoint({ r.right(), r.top() }),
@@ -858,6 +906,44 @@ std::optional<size_t> DocumentView::annotationAt(const SkPoint &view) const noex
     }
 
     return std::nullopt;
+}
+
+void DocumentView::addImage(const sk_sp<SkImage> &image) noexcept
+{
+    if (!m_doc || !image || image->width() <= 0 || image->height() <= 0)
+        return;
+
+    // The page shown at the view's center, and what's shown of it (page units)
+    const SkPoint center { size().width() / 2.f, size().height() / 2.f };
+    const auto at { pageAt(center, true) };
+    const size_t page { at ? at->first : m_currentPage };
+    const SkSize pageSize { m_doc->unrotatedPageSize(page) };
+    SkRect shown { SkRect::MakeSize(pageSize) };
+    SkMatrix inverse;
+
+    if (pageMatrix(page).invert(&inverse))
+        if (!shown.intersect(inverse.mapRect(SkRect::MakeSize(size()))))
+            shown = SkRect::MakeSize(pageSize);
+
+    // At most 80% of it, keeping the proportions
+    const float scale { std::min({ 1.f, shown.width() * 0.8f / float(image->width()), shown.height() * 0.8f / float(image->height()) }) };
+    const SkSize box { std::max(1.f, image->width() * scale), std::max(1.f, image->height() * scale) };
+
+    Annotation a;
+    a.kind = Annotation::Kind::Image;
+    a.page = page;
+    a.image = image;
+    a.style.width = 0.f;
+    a.a = { shown.centerX() - box.width() / 2.f, shown.centerY() - box.height() / 2.f };
+    a.b = { a.a.x() + box.width(), a.a.y() + box.height() };
+
+    m_doc->apply("Paste", [&a](Document::State &s){ s.annotations.push_back(a); });
+    selectAnnotation(m_doc->state().annotations.size() - 1);
+
+    if (onAnnotationAdded)
+        onAnnotationAdded(m_doc->state().annotations.size() - 1);
+
+    redraw();
 }
 
 SkRect DocumentView::annotationViewRect(size_t index) const noexcept
@@ -971,10 +1057,94 @@ void DocumentView::setTool(Tool tool) noexcept
     changed();
 }
 
+// The Sketch tool's cursor, in a 24 pt box: a pencil pointing down-left, black with a white outline
+static void DrawPenCursor(SkCanvas &c) noexcept
+{
+    SkPathBuilder b;
+    b.moveTo(3.5f, 20.5f);
+    b.lineTo(5.5f, 14.8f);
+    b.lineTo(15.6f, 4.7f);
+    b.lineTo(19.3f, 8.4f);
+    b.lineTo(9.2f, 18.5f);
+    b.close();
+    const SkPath body { b.detach() };
+
+    SkPaint p;
+    p.setAntiAlias(true);
+    p.setStyle(SkPaint::kStrokeAndFill_Style);
+    p.setStrokeJoin(SkPaint::kRound_Join);
+    p.setStrokeWidth(3.f);
+    p.setColor(SK_ColorWHITE);
+    c.drawPath(body, p);
+
+    p.setStyle(SkPaint::kFill_Style);
+    p.setColor(SK_ColorBLACK);
+    c.drawPath(body, p);
+
+    // The tip's collar and the eraser's band
+    p.setStyle(SkPaint::kStroke_Style);
+    p.setStrokeWidth(1.f);
+    p.setStrokeCap(SkPaint::kRound_Cap);
+    p.setColor(SK_ColorWHITE);
+    c.drawLine(5.9f, 15.2f, 8.8f, 18.1f, p);
+    c.drawLine(13.6f, 6.7f, 17.3f, 10.4f, p);
+}
+
 void DocumentView::updateCursor() noexcept
 {
     const Tool tool { m_tool };
-    setCursor(m_pickColor || (Marks(tool) && tool != Tool::Highlight) ? CZCursorShape::Crosshair : (tool == Tool::TextSelect || tool == Tool::Highlight ? CZCursorShape::Text : CZCursorShape::Default));
+    const bool crosshair { m_pickColor || tool == Tool::Select || (Marks(tool) && tool != Tool::Highlight) };
+    setCursor(crosshair ? CZCursorShape::Crosshair : (tool == Tool::TextSelect || tool == Tool::Highlight ? CZCursorShape::Text : CZCursorShape::Default));
+
+    // The pen: an image for the whole app, so only while the pointer is over the view
+    const bool pen { !m_pickColor && tool == Tool::Sketch && m_pointerInside };
+
+    if (pen == m_penCursorShown)
+        return;
+
+    auto app { MApp::Get() };
+
+    if (!app)
+        return;
+
+    m_penCursorShown = false;
+
+    if (!pen)
+    {
+        app->clearCursorImage();
+        return;
+    }
+
+    Int32 scale { 1 };
+
+    for (const MScreen *screen : app->screens())
+        scale = std::max(scale, screen->props().scale);
+
+    constexpr Int32 Size { 24 };
+    SkBitmap bitmap;
+
+    if (!bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(Size * scale, Size * scale)))
+        return;
+
+    bitmap.eraseColor(SK_ColorTRANSPARENT);
+    SkCanvas canvas { bitmap };
+    canvas.scale(float(scale), float(scale));
+    DrawPenCursor(canvas);
+    m_penCursorShown = app->setCursorImage(bitmap.pixmap(), SkIPoint::Make(3, 21), scale);
+}
+
+void DocumentView::pointerEnterEvent(const CZPointerEnterEvent &e)
+{
+    AKCanvas::pointerEnterEvent(e);
+    m_pointerInside = true;
+    updateCursor();
+}
+
+void DocumentView::pointerLeaveEvent(const CZPointerLeaveEvent &e)
+{
+    AKCanvas::pointerLeaveEvent(e);
+    m_pointerInside = false;
+    updateCursor();
 }
 
 void DocumentView::pickColor(std::function<void(SkColor)> done) noexcept
@@ -1343,6 +1513,7 @@ static const char *NameOf(Annotation::Kind kind) noexcept
     case Annotation::Kind::Text:      return "Add Text";
     case Annotation::Kind::Note:      return "Add Note";
     case Annotation::Kind::Highlight: return "Highlight";
+    case Annotation::Kind::Image:     return "Paste";
     }
     return "Add";
 }
@@ -1671,6 +1842,21 @@ void DocumentView::pointerMoveEvent(const CZPointerMoveEvent &e)
 
             // The corner dragged follows, the opposite one stays
             SkRect r { a.rect() };
+
+            // A picture keeps its proportions: the corner goes as far as the larger move allows
+            if (a.kind == Annotation::Kind::Image && a.image && a.image->height() > 0)
+            {
+                const SkPoint fixed { handle == 0 || handle == 3 ? r.right() : r.left(),
+                                      handle == 0 || handle == 1 ? r.bottom() : r.top() };
+                const float aspect { float(a.image->width()) / float(a.image->height()) };
+                const float sx { handle == 0 || handle == 3 ? -1.f : 1.f }, sy { handle == 0 || handle == 1 ? -1.f : 1.f };
+                const float w { std::max({ 1.f, (pt.x() - fixed.x()) * sx, (pt.y() - fixed.y()) * sy * aspect }) };
+                const SkPoint corner { fixed.x() + sx * w, fixed.y() + sy * w / aspect };
+                a.a = fixed;
+                a.b = corner;
+                return;
+            }
+
             if (handle == 0 || handle == 3) r.fLeft = pt.x(); else r.fRight = pt.x();
             if (handle == 0 || handle == 1) r.fTop = pt.y(); else r.fBottom = pt.y();
             a.a = { r.left(), r.top() };
