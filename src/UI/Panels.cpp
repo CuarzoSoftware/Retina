@@ -3,6 +3,7 @@
 #include <CZ/AK/AKTheme.h>
 #include <CZ/Core/Events/CZKeyboardKeyEvent.h>
 #include <linux/input-event-codes.h>
+#include <cmath>
 #include <format>
 #include <CZ/skia/core/SkImage.h>
 #include <CZ/skia/core/SkCanvas.h>

@@ -2,6 +2,7 @@
 #include <CZ/skia/core/SkBitmap.h>
 #include <CZ/skia/core/SkCanvas.h>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>

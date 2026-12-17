@@ -1,4 +1,5 @@
 #include <Core/Adjustments.h>
+#include <cstdint>
 #include <vector>
 #include <CZ/skia/effects/SkColorMatrix.h>
 #include <CZ/skia/effects/SkImageFilters.h>

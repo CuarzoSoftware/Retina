@@ -3,6 +3,7 @@
 
 #include <CZ/skia/core/SkBitmap.h>
 #include <CZ/skia/core/SkData.h>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
