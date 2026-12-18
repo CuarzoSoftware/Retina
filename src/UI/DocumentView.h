@@ -90,6 +90,10 @@ public:
     /// Sets the style of new marks, and of the selected mark (recorded).
     void setStyle(const Style &style, const std::string &actionName) noexcept;
 
+    /// As setStyle(), for changes that come many in a row (e.g. a color dragged in the Colors
+    /// window): recorded together, once they stop.
+    void setStyleLive(const Style &style, const std::string &actionName) noexcept;
+
     /// The selected mark (index into the document's annotations).
     std::optional<size_t> selectedAnnotation() const noexcept { return m_selectedAnnotation; }
     void selectAnnotation(std::optional<size_t> index) noexcept;
@@ -269,6 +273,9 @@ private:
     bool m_dragMoved { false };
 
     float m_pinchStartZoom { 1.f };
+    CZ::CZTimer m_styleCommit; // See setStyleLive()
+    std::string m_styleAction;
+    void commitStyle() noexcept;
     CZ::CZTimer m_renderTimer; // Pages still drawn blurry: drawn again sharp, a few at a time
 };
 

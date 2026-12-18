@@ -39,6 +39,7 @@ DocumentView::DocumentView(AKNode *parent) noexcept : AKCanvas(parent)
     enableChildrenClipping(true);
     setCursor(CZCursorShape::Default);
     m_renderTimer.setCallback([this](CZTimer*){ redraw(); });
+    m_styleCommit.setCallback([this](CZTimer*){ commitStyle(); });
 }
 
 DocumentView::~DocumentView() noexcept
@@ -55,6 +56,8 @@ void DocumentView::setDocument(Document *doc) noexcept
     m_kinetic.stop(); // Moved by something else
     if (m_doc == doc)
         return;
+
+    commitStyle();
 
     delete m_docListener;
     m_docListener = nullptr;
@@ -1000,6 +1003,8 @@ void DocumentView::selectAnnotations(const std::vector<size_t> &indexes, size_t 
 
 void DocumentView::selectAnnotation(std::optional<size_t> index) noexcept
 {
+    commitStyle(); // The colors being chosen were for the one selected until now
+
     if (!m_alsoSelected.empty())
     {
         m_alsoSelected.clear();
@@ -1039,6 +1044,31 @@ void DocumentView::setStyle(const Style &style, const std::string &actionName) n
     }
 
     changed();
+}
+
+void DocumentView::setStyleLive(const Style &style, const std::string &actionName) noexcept
+{
+    m_style = style;
+
+    if (m_doc && m_selectedAnnotation && *m_selectedAnnotation < m_doc->state().annotations.size())
+    {
+        const size_t i { *m_selectedAnnotation };
+        m_doc->setLive([i, style](Document::State &s){ s.annotations[i].style = style; });
+        m_styleAction = actionName;
+        m_styleCommit.start(500);
+    }
+
+    changed();
+}
+
+void DocumentView::commitStyle() noexcept
+{
+    m_styleCommit.stop();
+
+    if (m_doc && !m_styleAction.empty())
+        m_doc->commit(m_styleAction);
+
+    m_styleAction.clear();
 }
 
 void DocumentView::setTool(Tool tool) noexcept

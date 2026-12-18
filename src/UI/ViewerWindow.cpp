@@ -1,4 +1,6 @@
 #include <CZ/Marco/Roles/MHelpTag.h>
+#include <CZ/Marco/Roles/MColorPanel.h>
+#include <CZ/AK/Nodes/AKIconButton.h>
 #include <UI/ViewerWindow.h>
 #include <UI/Panels.h>
 #include <UI/Widgets.h>
@@ -542,7 +544,6 @@ void ViewerWindow::addCommands() noexcept
     m_commands.add("duplicate", "Duplicate", "", [this]{ saveAs(true); }, picture);
     m_commands.add("export", "Export…", "", [this]{ exportDialog(false); }, doc);
     m_commands.add("export-pdf", "Export as PDF…", "", [this]{ exportDialog(true); }, doc);
-    m_commands.add("quit", "Quit Retina", "⌃Q", []{ App::QuitAll(); });
 
     /* Edit */
 
@@ -652,7 +653,7 @@ void ViewerWindow::addCommands() noexcept
     });
 
     m_commands.setMenuBar({
-        { "File", { "new-from-clipboard", "open", ">Open Recent", "@recent", "<", "-", "close", "save", "save-as", "duplicate", "-", "export", "export-pdf", "-", "quit" } },
+        { "File", { "new-from-clipboard", "open", ">Open Recent", "@recent", "<", "-", "close", "save", "save-as", "duplicate", "-", "export", "export-pdf" } },
         { "Edit", { "undo", "redo", "-", "cut", "copy", "paste", "delete", "select-all", "deselect", "-", "find", "find-next", "find-previous" } },
         { "View", { "continuous", "single", "-", "sidebar-hide", "sidebar-thumbnails", "sidebar-contents", "sidebar-notes", "-", "markup", "-",
                     "actual-size", "zoom-fit", "zoom-in", "zoom-out", "zoom-selection", "-", "slideshow", "fullscreen" } },
@@ -1883,6 +1884,10 @@ void ViewerWindow::showColorPopover(AKNode &anchor, bool fill, const CZInputEven
     static constexpr SkColor colors[] {
         0xFF000000, 0xFF8E8E93, 0xFFFFFFFF, 0xFFFF3B30, 0xFFFF9500, 0xFFFFCC00,
         0xFF34C759, 0xFF00C7BE, 0xFF007AFF, 0xFF5856D6, 0xFFAF52DE, 0xFFFF2D55 };
+    static constexpr const char *names[] {
+        "Black", "Gray", "White", "Red", "Orange", "Yellow",
+        "Green", "Teal", "Blue", "Indigo", "Purple", "Pink" };
+    static_assert(std::size(names) == std::size(colors));
 
     m_popoverNodes.clear();
     m_popover = std::make_unique<MPopover>();
@@ -1910,6 +1915,7 @@ void ViewerWindow::showColorPopover(AKNode &anchor, bool fill, const CZInputEven
 
         // Fills are a bit transparent (what they cover shows)
         auto swatch { std::make_unique<Swatch>(choices[i], grid) };
+        MHelpTag::Set(swatch.get(), choices[i] == SK_ColorTRANSPARENT ? "No Fill" : names[i - (fill ? 1 : 0)]);
         const SkColor current { fill ? view.style().fill : view.style().stroke };
         swatch->setSelected(SkColorSetA(current, 0xFF) == SkColorSetA(choices[i], 0xFF) && (current == SK_ColorTRANSPARENT) == (choices[i] == SK_ColorTRANSPARENT));
         swatch->onClick = [this, fill](SkColor color){
@@ -1932,6 +1938,31 @@ void ViewerWindow::showColorPopover(AKNode &anchor, bool fill, const CZInputEven
         swatches.push_back(swatch.get());
         m_popoverNodes.emplace_back(std::move(swatch));
     }
+
+    // Any other color: the Colors window, for the selected mark (and new ones) until it's shown for something else
+    if (choices.size() % 7 == 0)
+    {
+        grid = static_cast<AKContainer*>(m_popoverNodes.emplace_back(std::make_unique<AKContainer>(YGFlexDirectionRow, false, &m_popover->content)).get());
+        grid->layout().setGap(YGGutterColumn, 6.f);
+    }
+
+    auto &more { *static_cast<AKIconButton*>(m_popoverNodes.emplace_back(std::make_unique<AKIconButton>("palette", 22, grid)).get()) };
+    more.layout().setAlignSelf(YGAlignCenter);
+    MHelpTag::Set(&more, "Show Colors");
+    more.onClick.subscribe(this, [this, fill](const CZPointerButtonEvent &){
+        later([this, fill]{
+            if (m_popover)
+                m_popover->setMapped(false);
+
+            const SkColor current { fill ? view.style().fill : view.style().stroke };
+            MColorPanel::Get().show(this, SkColor4f::FromColor(current == SK_ColorTRANSPARENT ? SkColor(0xC0FFFFFF) : current), [this, fill](const SkColor4f &color){
+                Style style { view.style() };
+                (fill ? style.fill : style.stroke) = color.toSkColor();
+                view.setStyleLive(style, fill ? "Fill Color" : "Border Color");
+                scheduleUpdate();
+            }, true, this);
+        });
+    });
 
     m_popover->popup(anchor, grab);
 }
