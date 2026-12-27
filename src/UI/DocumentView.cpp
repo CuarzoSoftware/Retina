@@ -38,6 +38,7 @@ DocumentView::DocumentView(AKNode *parent) noexcept : AKCanvas(parent)
     AKNode::layout().setFlex(1.f);
     enableChildrenClipping(true);
     setCursor(CZCursorShape::Default);
+    userCaps.setFlag(UCTouchScrollEvents, !Marks(m_tool));
     m_renderTimer.setCallback([this](CZTimer*){ redraw(); });
     m_styleCommit.setCallback([this](CZTimer*){ commitStyle(); });
 }
@@ -108,6 +109,8 @@ void DocumentView::setDocument(Document *doc) noexcept
             m_tool = m_doc->pdf() ? Tool::TextSelect : Tool::Select;
         else if (!m_doc->pdf() && (m_tool == Tool::Note || m_tool == Tool::Highlight))
             m_tool = Tool::Select;
+
+        userCaps.setFlag(UCTouchScrollEvents, !Marks(m_tool));
 
         if (!m_query.empty())
             setSearch(m_query);
@@ -1074,6 +1077,9 @@ void DocumentView::commitStyle() noexcept
 void DocumentView::setTool(Tool tool) noexcept
 {
     m_tool = tool;
+
+    // A finger scrolls (held a moment first, it selects), unless it draws
+    userCaps.setFlag(UCTouchScrollEvents, !Marks(tool));
 
     if (tool != Tool::TextSelect && tool != Tool::Highlight)
         m_textSelection.reset();
