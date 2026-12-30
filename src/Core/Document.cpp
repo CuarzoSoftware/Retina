@@ -12,7 +12,8 @@ namespace RT
 {
 
 static constexpr size_t MaxUndo { 60 };
-static constexpr size_t MaxPageImages { 12 }; // Pages kept drawn
+static constexpr size_t MaxPageImages { 12 }; // Pages kept drawn (more if they're small)
+static constexpr int64_t MaxPagePixels { 32 * 1024 * 1024 };
 static constexpr size_t MaxThumbnails { 400 };
 
 static std::string Lower(std::string s) noexcept
@@ -147,36 +148,67 @@ bool Document::flatten(SkBitmap &out) const noexcept
     return true;
 }
 
-sk_sp<SkImage> Document::pageImage(size_t page, float scale, bool render) noexcept
+Document::PageImage Document::pageImage(size_t page) noexcept
 {
-    if (!m_pdf)
-        return pictureImage();
-
     auto it { m_pageImages.find(page) };
 
-    // Close enough (or anything, if it can't be drawn now)
-    if (it != m_pageImages.end() && (!render || std::abs(it->second.scale / scale - 1.f) < 0.2f))
+    if (it == m_pageImages.end())
+        return {};
+
+    it->second.used = ++m_useCounter;
+    return it->second;
+}
+
+Document::PageImage Document::keepPageImage(size_t page, sk_sp<SkImage> image, float scale) noexcept
+{
+    PageImage &kept { m_pageImages[page] };
+
+    // It couldn't be drawn: the one there was, not tried again at this scale
+    if (image)
+        kept.image = std::move(image);
+
+    kept.scale = scale;
+    kept.used = ++m_useCounter;
+    const PageImage result { kept };
+
+    // The least recently used ones forgotten (many small ones can be on screen at once)
+    int64_t pixels { 0 };
+
+    for (const auto &[_, i] : m_pageImages)
+        pixels += i.image ? int64_t(i.image->width()) * i.image->height() : 0;
+
+    while (m_pageImages.size() > MaxPageImages && pixels > MaxPagePixels)
     {
-        it->second.used = ++m_useCounter;
-        return it->second.image;
+        const auto oldest { std::min_element(m_pageImages.begin(), m_pageImages.end(),
+            [](const auto &a, const auto &b){ return a.second.used < b.second.used; }) };
+        pixels -= oldest->second.image ? int64_t(oldest->second.image->width()) * oldest->second.image->height() : 0;
+        m_pageImages.erase(oldest);
     }
 
-    if (!render)
-        return nullptr;
+    return result;
+}
 
-    auto image { m_pdf->render(page, scale) };
+Document::PageImage Document::renderPage(size_t page, float scale) noexcept
+{
+    return m_pdf ? keepPageImage(page, m_pdf->render(page, scale), scale) : PageImage {};
+}
 
-    if (!image)
-        return it != m_pageImages.end() ? it->second.image : nullptr;
+void Document::requestPage(size_t page, float scale) noexcept
+{
+    if (!m_pdf || m_requested)
+        return;
 
-    m_pageImages[page] = { image, scale, ++m_useCounter };
+    if (!m_worker)
+        m_worker = std::make_unique<CZWorker>(CZWorker::Options { .name = "retina-pages" });
 
-    // The least recently used ones forgotten
-    while (m_pageImages.size() > MaxPageImages)
-        m_pageImages.erase(std::min_element(m_pageImages.begin(), m_pageImages.end(),
-            [](const auto &a, const auto &b){ return a.second.used < b.second.used; }));
-
-    return image;
+    m_requested = true;
+    m_worker->run([this, pdf = m_pdf.get(), page, scale]() -> CZWorker::Completion {
+        return [this, image = pdf->render(page, scale), page, scale]{
+            m_requested = false;
+            keepPageImage(page, image, scale);
+            onPageRendered.notify();
+        };
+    });
 }
 
 sk_sp<SkImage> Document::thumbnail(size_t page, float side) noexcept
@@ -433,6 +465,9 @@ bool Document::save(std::string &error) noexcept
         if (!pdf)
             return false;
 
+        // The page being drawn of the old one, if any, isn't needed
+        m_worker.reset();
+        m_requested = false;
         m_pdf = std::move(pdf);
         dropPageImages();
         m_state.annotations = m_pdf->annotations();

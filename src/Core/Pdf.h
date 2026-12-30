@@ -34,7 +34,8 @@ public:
     /// A page's size, in points (as it's shown: its /Rotate applied).
     SkSize pageSize(size_t page) const noexcept { return page < m_sizes.size() ? m_sizes[page] : SkSize::Make(612.f, 792.f); }
 
-    /// The page drawn at @p scale pixels per point, over white.
+    /// The page drawn at @p scale pixels per point, over white. The only method other threads can
+    /// call (the ones that need the file wait for it meanwhile).
     sk_sp<SkImage> render(size_t page, float scale) const noexcept;
 
     /// A page's text and where each character is (points, top left origin).

@@ -30,6 +30,7 @@ namespace RT
 
 static constexpr float Margin { 24.f };     // Around the pages (view points)
 static constexpr float PageGap { 12.f };    // Between pages (Continuous Scroll)
+static constexpr UInt32 ZoomPauseMs { 150 }; // Without zooming, in a gesture: pages drawn sharp
 static constexpr float HandleRadius { 5.f };
 static constexpr SkColor SelectionBlue { 0xFF0A84FF };
 
@@ -39,7 +40,7 @@ DocumentView::DocumentView(AKNode *parent) noexcept : AKCanvas(parent)
     enableChildrenClipping(true);
     setCursor(CZCursorShape::Default);
     userCaps.setFlag(UCTouchScrollEvents, !Marks(m_tool));
-    m_renderTimer.setCallback([this](CZTimer*){ redraw(); });
+    m_zoomTimer.setCallback([this](CZTimer*){ endLiveZoom(); });
     m_styleCommit.setCallback([this](CZTimer*){ commitStyle(); });
 }
 
@@ -50,6 +51,7 @@ DocumentView::~DocumentView() noexcept
             app->clearCursorImage();
 
     delete m_docListener;
+    delete m_pageListener;
 }
 
 void DocumentView::setDocument(Document *doc) noexcept
@@ -61,7 +63,10 @@ void DocumentView::setDocument(Document *doc) noexcept
     commitStyle();
 
     delete m_docListener;
-    m_docListener = nullptr;
+    delete m_pageListener;
+    m_docListener = m_pageListener = nullptr;
+    m_zoomTimer.stop();
+    m_zooming = false;
     m_doc = doc;
     m_selectedAnnotation.reset();
     m_alsoSelected.clear();
@@ -86,6 +91,8 @@ void DocumentView::setDocument(Document *doc) noexcept
 
     if (m_doc)
     {
+        m_pageListener = m_doc->onPageRendered.subscribe(this, [this]{ redraw(); });
+
         // Pages resized (rotated, cropped...): laid out again
         m_docListener = m_doc->onChanged.subscribe(this, [this]{
             if (m_selectedAnnotation && *m_selectedAnnotation >= m_doc->state().annotations.size())
@@ -436,6 +443,24 @@ void DocumentView::setZoom(float zoom, std::optional<SkPoint> anchor) noexcept
     changed();
 }
 
+void DocumentView::zoomLive(float zoom) noexcept
+{
+    m_zooming = true;
+    m_zoomTimer.start(ZoomPauseMs);
+    setZoom(zoom, pointerPos());
+}
+
+void DocumentView::endLiveZoom() noexcept
+{
+    m_zoomTimer.stop();
+
+    if (!m_zooming)
+        return;
+
+    m_zooming = false;
+    redraw();
+}
+
 void DocumentView::zoomIn() noexcept { setZoom(m_zoom * 1.25f); }
 void DocumentView::zoomOut() noexcept { setZoom(m_zoom / 1.25f); }
 void DocumentView::actualSize() noexcept { setZoom(1.f); }
@@ -594,6 +619,35 @@ void DocumentView::setPresentation(bool presentation) noexcept
 
 /* ------------------------------------------ Draw ------------------------------------------ */
 
+sk_sp<SkImage> DocumentView::pageImage(size_t page, float scale, bool &rendered) noexcept
+{
+    const Document::PageImage last { m_doc->pageImage(page) };
+    const float ratio { last.scale / scale };
+
+    if (std::abs(ratio - 1.f) < 0.01f)
+        return last.image;
+
+    if (m_zooming)
+    {
+        // Drawing it again for every step would be slow: only if it's too blurry (or there's none)
+        if (ratio < 1.f / 3.f || ratio > 3.f)
+            m_doc->requestPage(page, scale);
+
+        return last.image;
+    }
+
+    // Nothing to show meanwhile (or in a slideshow, always sharp): drawn now, one page per frame
+    if (!rendered && (last.scale == 0.f || m_presentation))
+    {
+        rendered = true;
+        return m_doc->renderPage(page, scale).image;
+    }
+
+    // Once it's done the view is drawn again, which asks for the next one
+    m_doc->requestPage(page, scale);
+    return last.image;
+}
+
 void DocumentView::drawPage(SkCanvas &c, size_t page, float deviceScale, bool &rendered) noexcept
 {
     const SkRect r { pageViewRect(page) };
@@ -619,18 +673,7 @@ void DocumentView::drawPage(SkCanvas &c, size_t page, float deviceScale, bool &r
         white.setColor(SK_ColorWHITE);
         c.drawRect(pageRect, white);
 
-        // Drawn by poppler at the screen's resolution: one page per frame, the others blurry meanwhile
-        const float scale { m_zoom * deviceScale };
-        sk_sp<SkImage> image { m_doc->pageImage(page, scale, false) };
-        const bool sharp { image && std::abs(float(image->width()) / (unrotated.width() * scale) - 1.f) < 0.2f };
-
-        if (!sharp && !rendered)
-        {
-            image = m_doc->pageImage(page, scale, true);
-            rendered = true;
-        }
-        else if (!sharp)
-            m_renderTimer.start(1);
+        const sk_sp<SkImage> image { pageImage(page, m_zoom * deviceScale, rendered) };
 
         if (image)
             c.drawImageRect(image, pageRect, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), nullptr);
@@ -758,9 +801,6 @@ void DocumentView::draw(SkCanvas &c, const SkSize &size)
         drawPage(c, i, deviceScale, rendered);
         drawOverlays(c, i);
     }
-
-    if (rendered)
-        m_renderTimer.start(1); // Maybe more pages to draw sharp
 
     // The marks selected with it: dashed frames
     for (size_t i : m_alsoSelected)
@@ -1475,7 +1515,7 @@ void DocumentView::pointerScrollEvent(const CZPointerScrollEvent &e)
     if (Ctrl())
     {
         if (e.hasY && e.axes.y() != 0.f)
-            setZoom(m_zoom * std::pow(1.0025f, -e.axes.y() * (wheel ? 4.f : 1.f)), pointerPos());
+            zoomLive(m_zoom * std::pow(1.0025f, -e.axes.y() * (wheel ? 4.f : 1.f)));
         return;
     }
 
@@ -1513,9 +1553,10 @@ bool DocumentView::event(const CZEvent &e) noexcept
         return true;
     case CZEvent::Type::PointerPinchUpdate:
         if (m_doc)
-            setZoom(m_pinchStartZoom * static_cast<const CZPointerPinchUpdateEvent&>(e).scale, pointerPos());
+            zoomLive(m_pinchStartZoom * static_cast<const CZPointerPinchUpdateEvent&>(e).scale);
         return true;
     case CZEvent::Type::PointerPinchEnd:
+        endLiveZoom();
         return true;
     default:
         return AKCanvas::event(e);

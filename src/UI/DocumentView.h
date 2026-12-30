@@ -218,11 +218,19 @@ private:
     std::vector<SkRect> textSelectionBoxes() const noexcept;
 
     void drawPage(SkCanvas &c, size_t page, float deviceScale, bool &rendered) noexcept;
+
+    /// The picture of a PDF's page to draw at @p scale pixels per point: sharp, or the one there is
+    /// (scaled) while it's drawn again. nullptr if there's none yet.
+    sk_sp<SkImage> pageImage(size_t page, float scale, bool &rendered) noexcept;
+
+    /// Zooms as part of a gesture (pinch, Ctrl + wheel).
+    void zoomLive(float zoom) noexcept;
+    void endLiveZoom() noexcept;
     void drawOverlays(SkCanvas &c, size_t page) noexcept;
     SkBitmap m_marksBitmap; // Where drawOverlays() draws the marks (on the CPU), kept between frames
 
     Document *m_doc {};
-    CZ::CZListener *m_docListener {};
+    CZ::CZListener *m_docListener {}, *m_pageListener {};
     float m_zoom { 1.f };
     bool m_fit { true }, m_presentation { false };
     Layout m_layout { Layout::Continuous };
@@ -276,7 +284,11 @@ private:
     CZ::CZTimer m_styleCommit; // See setStyleLive()
     std::string m_styleAction;
     void commitStyle() noexcept;
-    CZ::CZTimer m_renderTimer; // Pages still drawn blurry: drawn again sharp, a few at a time
+
+    // While zooming with a gesture the pages' pictures are only scaled: they're drawn again sharp
+    // when it ends or pauses (m_zoomTimer)
+    bool m_zooming { false };
+    CZ::CZTimer m_zoomTimer;
 };
 
 }

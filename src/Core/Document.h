@@ -6,6 +6,7 @@
 #include <Core/Codec.h>
 #include <Core/Pdf.h>
 #include <CZ/Core/CZSignal.h>
+#include <CZ/Core/CZWorker.h>
 #include <CZ/skia/core/SkBitmap.h>
 #include <CZ/skia/core/SkImage.h>
 #include <filesystem>
@@ -84,13 +85,30 @@ public:
 
     Pdf *pdfFile() const noexcept { return m_pdf.get(); }
 
+    /// A page as it was last drawn.
+    struct PageImage
+    {
+        sk_sp<SkImage> image; ///< nullptr if it wasn't drawn yet (or it can't be)
+        float scale { 0.f };  ///< The pixels per point asked for (0 if it wasn't drawn yet)
+        uint64_t used { 0 };
+    };
+
+    /// A page as it was last drawn, at any scale. The last pages drawn are kept.
+    PageImage pageImage(size_t page) noexcept;
+
+    /// Draws a page at @p scale pixels per point, now (a complex page can take long).
+    PageImage renderPage(size_t page, float scale) noexcept;
+
     /**
-     * @brief A page drawn at about @p scale pixels per point (the closest one already drawn if
-     *        @p render is false, or nullptr).
+     * @brief Draws a page at @p scale pixels per point in another thread: onPageRendered is
+     *        emitted once pageImage() has it.
      *
-     * Kept for the next time (a few pages at a time).
+     * One page at a time: does nothing while there's another one being drawn (ask again once it's done).
      */
-    sk_sp<SkImage> pageImage(size_t page, float scale, bool render) noexcept;
+    void requestPage(size_t page, float scale) noexcept;
+
+    /// Emitted when the page asked for with requestPage() is drawn.
+    CZ::CZSignal<> onPageRendered;
 
     /// A small picture of a page (its longest side @p side pixels), kept.
     sk_sp<SkImage> thumbnail(size_t page, float side) noexcept;
@@ -154,6 +172,7 @@ private:
 
     void changed() noexcept;
     void dropPageImages() noexcept;
+    PageImage keepPageImage(size_t page, sk_sp<SkImage> image, float scale) noexcept;
 
     Kind m_kind { Kind::Picture };
     std::filesystem::path m_path;
@@ -170,14 +189,12 @@ private:
     mutable sk_sp<SkImage> m_pictureImage;
     mutable const SkBitmap *m_pictureImageOf {};
 
-    struct PageImage
-    {
-        sk_sp<SkImage> image;
-        float scale;
-        uint64_t used;
-    };
     std::unordered_map<size_t, PageImage> m_pageImages, m_thumbnails;
     uint64_t m_useCounter { 0 };
+
+    // Draws pages of m_pdf: destroyed before it (it waits for the one being drawn)
+    std::unique_ptr<CZ::CZWorker> m_worker;
+    bool m_requested { false }; // requestPage() is drawing one
 };
 
 }

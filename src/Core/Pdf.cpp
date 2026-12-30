@@ -7,6 +7,7 @@
 #include <cstring>
 #include <unistd.h>
 #include <algorithm>
+#include <mutex>
 #include <optional>
 #include <string_view>
 
@@ -27,6 +28,7 @@ struct Pdf::Imp
 {
     PopplerDocument *doc {};
     std::vector<PopplerPage*> pages;
+    std::mutex mutex; // Poppler's documents can't be used by two threads at a time
 
     ~Imp()
     {
@@ -401,6 +403,8 @@ sk_sp<SkImage> Pdf::render(size_t page, float scale) const noexcept
     if (int64_t(w) * h > 8192 * 8192)
         return render(page, scale * 0.5f);
 
+    const std::lock_guard<std::mutex> lock { m_imp->mutex };
+
     cairo_surface_t *surface { cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h) };
 
     if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS)
@@ -434,6 +438,8 @@ const Pdf::Text &Pdf::text(size_t page) const noexcept
 
     if (m_texts[page])
         return *m_texts[page];
+
+    const std::lock_guard<std::mutex> lock { m_imp->mutex };
 
     auto text { std::make_unique<Text>() };
     PopplerPage *p { m_imp->pages[page] };
@@ -475,6 +481,7 @@ const Pdf::Text &Pdf::text(size_t page) const noexcept
 
 std::vector<std::pair<std::string, std::string>> Pdf::info() const noexcept
 {
+    const std::lock_guard<std::mutex> lock { m_imp->mutex };
     std::vector<std::pair<std::string, std::string>> out;
     PopplerDocument *doc { m_imp->doc };
     const auto add { [&out](const char *name, gchar *value) {
