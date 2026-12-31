@@ -11,6 +11,7 @@
 #include <CZ/Core/CZCore.h>
 #include <CZ/Marco/MApp.h>
 #include <CZ/Marco/Roles/MHelpTag.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
 
 using namespace CZ;
 
@@ -304,7 +305,7 @@ void InspectorWindow::refresh() noexcept
         info.emplace_back("Kind", doc->kindName());
 
         if (doc->fileSize() > 0)
-            info.emplace_back("Size", FileSize(doc->fileSize()));
+            info.emplace_back("Size", CZStringUtils::FormatBytes(doc->fileSize()));
 
         if (doc->pdf())
         {

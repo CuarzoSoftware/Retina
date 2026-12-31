@@ -10,12 +10,12 @@
 #include <CZ/skia/encode/SkWebpEncoder.h>
 #include <CZ/skia/modules/svg/include/SkSVGDOM.h>
 #include <CZ/skia/modules/svg/include/SkSVGSVG.h>
-#include <sys/stat.h>
 #include <CZ/AK/AKApp.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
+#include <CZ/Core/Utils/CZFileUtils.h>
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
@@ -46,15 +46,9 @@ const FormatInfo &Info(Format format) noexcept
     return Formats().front();
 }
 
-static std::string Lower(std::string s) noexcept
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return std::tolower(c); });
-    return s;
-}
-
 std::optional<Format> WritableFormat(const fs::path &path) noexcept
 {
-    const std::string ext { Lower(path.extension().string()) };
+    const std::string ext { CZStringUtils::Lower(path.extension().string()) };
 
     if (ext == ".png")
         return Format::PNG;
@@ -258,69 +252,13 @@ sk_sp<SkData> Encode(const SkPixmap &pixmap, Format format, float quality) noexc
 
 bool WriteFile(const fs::path &path, const void *data, size_t size, std::string &error) noexcept
 {
-    const fs::path tmp { path.parent_path() / ("." + path.filename().string() + ".retina-" + std::to_string(getpid())) };
-    const int fd { open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) };
+    std::string reason;
 
-    if (fd < 0)
-    {
-        error = std::string("The file couldn't be written: ") + strerror(errno) + ".";
-        return false;
-    }
+    if (CZFileUtils::Write(path, { static_cast<const char*>(data), size }, { .sync = true }, &reason))
+        return true;
 
-    const char *bytes { static_cast<const char*>(data) };
-    size_t written { 0 };
-
-    while (written < size)
-    {
-        const ssize_t n { write(fd, bytes + written, size - written) };
-
-        if (n < 0 && errno == EINTR)
-            continue;
-
-        if (n <= 0)
-        {
-            error = std::string("The file couldn't be written: ") + strerror(errno) + ".";
-            close(fd);
-            unlink(tmp.c_str());
-            return false;
-        }
-
-        written += size_t(n);
-    }
-
-    // Keep the permissions of the file it replaces
-    struct stat st;
-
-    if (stat(path.c_str(), &st) == 0)
-        fchmod(fd, st.st_mode & 07777);
-
-    fsync(fd);
-    close(fd);
-
-    if (rename(tmp.c_str(), path.c_str()) != 0)
-    {
-        error = std::string("The file couldn't be saved: ") + strerror(errno) + ".";
-        unlink(tmp.c_str());
-        return false;
-    }
-
-    return true;
-}
-
-std::string FileSize(uint64_t bytes) noexcept
-{
-    char buf[64];
-
-    if (bytes < 1000)
-        snprintf(buf, sizeof(buf), "%llu bytes", (unsigned long long)bytes);
-    else if (bytes < 1000 * 1000)
-        snprintf(buf, sizeof(buf), "%.0f KB", double(bytes) / 1000.0);
-    else if (bytes < 1000ull * 1000 * 1000)
-        snprintf(buf, sizeof(buf), "%.1f MB", double(bytes) / 1e6);
-    else
-        snprintf(buf, sizeof(buf), "%.2f GB", double(bytes) / 1e9);
-
-    return buf;
+    error = "The file couldn't be written: " + reason + ".";
+    return false;
 }
 
 }

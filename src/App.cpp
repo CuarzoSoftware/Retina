@@ -10,9 +10,12 @@
 #include <CZ/Core/Utils/CZProcess.h>
 #include <CZ/Core/CZTimer.h>
 #include <CZ/Core/CZWeak.h>
+#include <CZ/Core/Utils/CZFileUtils.h>
+#include <CZ/Core/Utils/CZPaths.h>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 #include <functional>
 
 using namespace CZ;
@@ -172,10 +175,7 @@ void NewFromClipboard() noexcept
 
 static fs::path StateDir() noexcept
 {
-    const char *state { getenv("XDG_STATE_HOME") };
-    const char *home { getenv("HOME") };
-    fs::path dir { state && *state ? fs::path(state) : fs::path(home ? home : "/tmp") / ".local" / "state" };
-    return dir / "cz-retina";
+    return CZPaths::State() / "cz-retina";
 }
 
 static fs::path RecentsFile() noexcept
@@ -355,41 +355,31 @@ void SaveLastPages() noexcept
     if (s_lastPagesTimer)
         s_lastPagesTimer->stop();
 
-    std::error_code ec;
-    fs::create_directories(StateDir(), ec);
-    const fs::path file { StateDir() / "pages" }, tmp { StateDir() / "pages.tmp" };
+    std::ostringstream out;
 
+    for (const FileState &f : s_lastPages)
     {
-        std::ofstream out { tmp, std::ios::trunc };
+        if (f.window)
+            out << f.page << '\t' << f.window->width << '\t' << f.window->height << '\t'
+                << (f.window->maximized ? "m" : "") << (f.window->fullscreen ? "f" : "")
+                << (f.window->maximized || f.window->fullscreen ? "" : "-") << '\t';
+        else
+            out << f.page << "\t0\t0\t-\t";
 
-        for (const FileState &f : s_lastPages)
-        {
-            if (f.window)
-                out << f.page << '\t' << f.window->width << '\t' << f.window->height << '\t'
-                    << (f.window->maximized ? "m" : "") << (f.window->fullscreen ? "f" : "")
-                    << (f.window->maximized || f.window->fullscreen ? "" : "-") << '\t';
-            else
-                out << f.page << "\t0\t0\t-\t";
-
-            out << f.path.string() << '\n';
-        }
-
-        if (!out)
-            return;
+        out << f.path.string() << '\n';
     }
 
-    fs::rename(tmp, file, ec); // Whole: never half written
+    CZFileUtils::Write(StateDir() / "pages", out.str());
 }
 
 static void SaveRecents() noexcept
 {
-    std::error_code ec;
-    const fs::path file { RecentsFile() };
-    fs::create_directories(file.parent_path(), ec);
-    std::ofstream out { file, std::ios::trunc };
+    std::string out;
 
     for (const auto &path : s_recents)
-        out << path.string() << '\n';
+        out += path.string() + "\n";
+
+    CZFileUtils::Write(RecentsFile(), out);
 }
 
 const std::vector<fs::path> &Recents() noexcept
@@ -488,19 +478,12 @@ void Unload() noexcept
 void InitMenuBar() noexcept
 {
     auto app { MApp::Get() };
-    app->setAbout(MAboutWindow::Info {
-            .name = "Retina",
-            .version = APP_VERSION,
-            .description = "View, mark up and edit your pictures and PDF documents.",
-            .details = {
-                { "Developer", "Eduardo Hopperdietzel" },
-                { "Contact", "ehopperdietzel@gmail.com", "mailto:ehopperdietzel@gmail.com" },
-                { "Source Code", "github.com/CuarzoSoftware/Retina", "https://github.com/CuarzoSoftware/Retina" },
-                { "Report a Bug", "Issues on GitHub", "https://github.com/CuarzoSoftware/Retina/issues" },
-                { "License", "GNU LGPL 2.1", "https://github.com/CuarzoSoftware/Retina/blob/main/LICENSE" },
-                { "Part of", "Cuarzo Desktop", "https://github.com/CuarzoSoftware/Cuarzo" } },
-            .copyright = "Copyright © 2026 Eduardo Hopperdietzel",
-            .icon = "accessories-image-viewer" });
+    MAboutWindow::Info about { MAboutWindow::Info::Cuarzo("Retina") };
+    about.name = "Retina";
+    about.version = APP_VERSION;
+    about.description = "View, mark up and edit your pictures and PDF documents.";
+    about.icon = "accessories-image-viewer";
+    app->setAbout(about);
     app->setQuitHandler([]{ s_windows.empty() ? MApp::Get()->exit() : QuitAll(); });
     app->heaven();
 }

@@ -48,9 +48,6 @@ sk_sp<SkData> Encode(const SkPixmap &pixmap, Format format, float quality) noexc
 /// Writes @p data to @p path safely (a temporary file renamed over it).
 bool WriteFile(const std::filesystem::path &path, const void *data, size_t size, std::string &error) noexcept;
 
-/// "1.2 MB"
-std::string FileSize(uint64_t bytes) noexcept;
-
 }
 
 #endif

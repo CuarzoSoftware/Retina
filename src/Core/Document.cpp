@@ -2,6 +2,7 @@
 #include <CZ/skia/core/SkCanvas.h>
 #include <CZ/skia/core/SkPaint.h>
 #include <CZ/skia/core/SkSamplingOptions.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
 #include <algorithm>
 #include <cmath>
 
@@ -15,12 +16,6 @@ static constexpr size_t MaxUndo { 60 };
 static constexpr size_t MaxPageImages { 12 }; // Pages kept drawn (more if they're small)
 static constexpr int64_t MaxPagePixels { 32 * 1024 * 1024 };
 static constexpr size_t MaxThumbnails { 400 };
-
-static std::string Lower(std::string s) noexcept
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return std::tolower(c); });
-    return s;
-}
 
 std::unique_ptr<Document> Document::Open(const fs::path &path, const std::string &password, bool &needsPassword, std::string &error) noexcept
 {
@@ -37,7 +32,7 @@ std::unique_ptr<Document> Document::Open(const fs::path &path, const std::string
     }
 
     // A PDF by its extension or its first bytes
-    bool isPdf { Lower(path.extension().string()) == ".pdf" };
+    bool isPdf { CZStringUtils::Lower(path.extension().string()) == ".pdf" };
 
     if (!isPdf)
         if (FILE *f { fopen(path.c_str(), "rb") })

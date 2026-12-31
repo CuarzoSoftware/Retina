@@ -19,6 +19,7 @@
 #include <CZ/skia/core/SkPathBuilder.h>
 #include <CZ/skia/core/SkSamplingOptions.h>
 #include <CZ/skia/effects/SkDashPathEffect.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
 #include <linux/input-event-codes.h>
 #include <algorithm>
 #include <cmath>
@@ -1414,14 +1415,6 @@ void DocumentView::highlightSelection(SkColor color) noexcept
         onAnnotationAdded(m_doc->state().annotations.size() - 1);
 }
 
-static std::string Lower(std::string s) noexcept
-{
-    for (char &c : s)
-        if (c >= 'A' && c <= 'Z')
-            c = char(c - 'A' + 'a');
-    return s;
-}
-
 void DocumentView::setSearch(const std::string &query) noexcept
 {
     m_query = query;
@@ -1435,12 +1428,12 @@ void DocumentView::setSearch(const std::string &query) noexcept
         return;
     }
 
-    const std::string q { Lower(query) };
+    const std::string q { CZStringUtils::Lower(query) };
 
     for (size_t page = 0; page < m_doc->pageCount(); page++)
     {
         const auto &text { m_doc->pdfFile()->text(page) };
-        const std::string lower { Lower(text.utf8) };
+        const std::string lower { CZStringUtils::Lower(text.utf8) };
 
         for (size_t at = lower.find(q); at != std::string::npos; at = lower.find(q, at + q.size()))
         {

@@ -27,8 +27,6 @@
 #include <CZ/skia/core/SkCanvas.h>
 #include <CZ/skia/core/SkStream.h>
 #include <linux/input-event-codes.h>
-#include <poll.h>
-#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -51,25 +49,6 @@ static const CZInputEvent &LatestInput() noexcept
 static AKClipboard *Clipboard() noexcept
 {
     return AKApp::Get() ? AKApp::Get()->clipboard() : nullptr;
-}
-
-static std::string ReadAll(int fd, int timeoutMs) noexcept
-{
-    std::string out;
-    char buf[4096];
-    pollfd p { fd, POLLIN, 0 };
-
-    while (poll(&p, 1, timeoutMs) > 0)
-    {
-        const ssize_t n { read(fd, buf, sizeof(buf)) };
-
-        if (n <= 0)
-            break;
-
-        out.append(buf, size_t(n));
-    }
-
-    return out;
 }
 
 static std::string ToolName(Tool tool) noexcept
@@ -249,33 +228,8 @@ ViewerWindow::ViewerWindow() noexcept
         if (!offer.hasMimeType("text/uri-list"))
             return;
 
-        const int fd { offer.receive("text/uri-list") };
-
-        if (fd < 0)
-            return;
-
-        const std::string list { ReadAll(fd, 1000) };
-        ::close(fd);
+        const std::vector<fs::path> files { offer.readFiles() };
         offer.finish();
-
-        std::vector<fs::path> files;
-
-        for (size_t start = 0; start < list.size(); )
-        {
-            size_t end { list.find('\n', start) };
-            end = end == std::string::npos ? list.size() : end;
-            std::string line { list.substr(start, end - start) };
-            start = end + 1;
-
-            while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
-                line.pop_back();
-
-            if (line.empty() || line[0] == '#')
-                continue;
-
-            if (const std::string path { MFileChooser::UriToPath(line) }; !path.empty())
-                files.emplace_back(path);
-        }
 
         if (!files.empty())
             later([this, files]{ openFiles(files); });
